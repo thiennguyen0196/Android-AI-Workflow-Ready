@@ -1,0 +1,41 @@
+{
+  "name": "@thiennguyen0196/android-ai-workflow",
+  "version": "0.1.0",
+  "description": "Evidence-based Codex workflow adoption for existing Android repositories",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "thiennguyen0196",
+  "homepage": "https://github.com/thiennguyen0196/Android-AI-Workflow-Ready#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thiennguyen0196/Android-AI-Workflow-Ready.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "android-ai": "./dist/cli.js"
+  },
+  "files": [
+    ".codex-plugin/",
+    "dist/",
+    "hooks/",
+    "skills/",
+    "templates/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

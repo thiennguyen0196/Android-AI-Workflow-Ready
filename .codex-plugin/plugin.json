@@ -1,0 +1,28 @@
+{
+  "name": "android-ai-workflow",
+  "version": "0.1.0",
+  "description": "Adopt existing Android repositories into a safe, evidence-based Codex workflow.",
+  "author": {
+    "name": "thiennguyen0196",
+    "url": "https://github.com/thiennguyen0196"
+  },
+  "homepage": "https://github.com/thiennguyen0196/Android-AI-Workflow-Ready#readme",
+  "repository": "https://github.com/thiennguyen0196/Android-AI-Workflow-Ready",
+  "license": "Apache-2.0",
+  "keywords": ["android", "kotlin", "codex", "workflow", "gradle"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Android AI Workflow",
+    "shortDescription": "Evidence-based Codex setup for Android repositories",
+    "longDescription": "Scan an existing Android repository, generate repository-specific Codex guidance, and use focused workflows for features, bugs, chores, documentation, reviews, pull requests, and GitHub Project tasks.",
+    "developerName": "thiennguyen0196",
+    "category": "Developer Tools",
+    "capabilities": ["Read", "Write", "Interactive"],
+    "websiteURL": "https://github.com/thiennguyen0196/Android-AI-Workflow-Ready",
+    "defaultPrompt": [
+      "Scan and prepare this Android repository for Codex.",
+      "Implement this Android feature using repository patterns.",
+      "Find and fix the root cause of this Android bug."
+    ]
+  }
+}

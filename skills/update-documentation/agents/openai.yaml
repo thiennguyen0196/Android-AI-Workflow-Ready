@@ -1,0 +1,4 @@
+interface:
+  display_name: "Update Android Documentation"
+  short_description: "Update documentation from evidence"
+  default_prompt: "Use $update-documentation to update these Android project docs from repository evidence."

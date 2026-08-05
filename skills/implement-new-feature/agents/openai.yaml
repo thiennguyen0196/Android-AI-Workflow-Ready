@@ -1,0 +1,4 @@
+interface:
+  display_name: "Implement Android Feature"
+  short_description: "Build a feature using repository patterns"
+  default_prompt: "Use $implement-new-feature to implement this Android feature using existing project conventions."

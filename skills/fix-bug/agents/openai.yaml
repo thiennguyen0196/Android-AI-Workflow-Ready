@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fix Android Bug"
+  short_description: "Trace and fix an Android bug safely"
+  default_prompt: "Use $fix-bug to find the root cause and implement the smallest verified fix."

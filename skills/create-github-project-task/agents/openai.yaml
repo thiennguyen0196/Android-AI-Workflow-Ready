@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create GitHub Project Task"
+  short_description: "Draft and create a GitHub project task"
+  default_prompt: "Use $create-github-project-task to draft and create an approved GitHub project task."

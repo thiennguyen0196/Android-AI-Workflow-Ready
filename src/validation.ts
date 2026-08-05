@@ -1,0 +1,142 @@
+import { constants, existsSync, readFileSync, accessSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  MANIFEST_SCHEMA_VERSION,
+  MODEL_SCHEMA_VERSION,
+  PACKAGE_VERSION,
+  type OwnershipManifest,
+  type RepositoryModel,
+  type WorkflowConfig,
+} from "./types.js";
+import { extractSection } from "./lifecycle.js";
+import { readJson, sha256, shellWords } from "./utils.js";
+
+export interface ValidationResult {
+  errors: string[];
+  warnings: string[];
+}
+
+export function validateAdoption(root: string): ValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const manifestValue = readJson<unknown>(resolve(root, ".android-ai/manifest.json"));
+  const modelValue = readJson<unknown>(resolve(root, ".android-ai/repository-model.json"));
+  const configValue = readJson<unknown>(resolve(root, ".android-ai/config.json"));
+  const manifest = isOwnershipManifest(manifestValue) ? manifestValue : null;
+  const model = isRepositoryModel(modelValue) ? modelValue : null;
+  const config = isWorkflowConfig(configValue) ? configValue : null;
+  if (!manifest) errors.push("Missing or schema-invalid .android-ai/manifest.json");
+  if (!model) errors.push("Missing or schema-invalid .android-ai/repository-model.json");
+  if (!config) errors.push("Missing or schema-invalid .android-ai/config.json");
+  if (!manifest) return { errors, warnings };
+
+  for (const [path, record] of Object.entries(manifest.files)) {
+    const absolute = resolve(root, path);
+    if (!existsSync(absolute)) {
+      errors.push(`Missing managed file: ${path}`);
+      continue;
+    }
+    const content = readFileSync(absolute, "utf8");
+    const actual = record.kind === "agents-section" ? extractSection(content) : content;
+    if (actual === null) errors.push(`Missing managed AGENTS.md section: ${path}`);
+    else if (sha256(actual) !== record.hash) {
+      const message = `Managed content modified: ${path}`;
+      if (record.userEditable) warnings.push(message);
+      else errors.push(message);
+    }
+    if (record.executable && process.platform !== "win32") {
+      try {
+        accessSync(absolute, constants.X_OK);
+      } catch {
+        errors.push(`Managed script is not executable: ${path}`);
+      }
+    }
+    if (path.endsWith(".md")) checkLinks(root, path, content, errors);
+  }
+
+  for (const name of ["repo-explorer", "android-architect", "android-test-engineer", "android-reviewer"]) {
+    const path = `.codex/agents/${name}.toml`;
+    const content = existsSync(resolve(root, path)) ? readFileSync(resolve(root, path), "utf8") : "";
+    for (const field of ["name", "description", "developer_instructions"]) if (!new RegExp(`^${field}\\s*=`, "m").test(content)) errors.push(`${path} is missing ${field}`);
+  }
+
+  if (config) {
+    const configuredCommands = [...config.verification.fastChecks, ...config.verification.fullChecks, ...Object.values(config.verification.moduleChecks).flat()];
+    const commands = configuredCommands.length ? configuredCommands : model?.ci.gradleCommands ?? [];
+    if (!commands.length && !(model?.ci.gradleCommands.length)) warnings.push("No repository-proven verification command is configured.");
+    for (const command of commands) {
+      try {
+        const words = shellWords(command);
+        if (!words.length) errors.push("Verification command cannot be empty.");
+        else if (words[0] && !executableAvailable(root, words[0])) errors.push(`Verification executable not found: ${words[0]}`);
+      } catch (error) {
+        errors.push(`Invalid verification command: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  if (existsSync(resolve(root, "scripts/verify-ai-change.mjs"))) {
+    const result = spawnSync(process.execPath, [resolve(root, "scripts/verify-ai-change.mjs"), "--list"], { cwd: root, encoding: "utf8", timeout: 30_000 });
+    if (result.error || result.status !== 0) errors.push(`Verification script smoke test failed: ${result.error?.message ?? result.stderr.trim()}`);
+  }
+  return { errors: [...new Set(errors)].sort(), warnings: [...new Set(warnings)].sort() };
+}
+
+function isOwnershipManifest(value: unknown): value is OwnershipManifest {
+  if (!isRecord(value) || value.schemaVersion !== MANIFEST_SCHEMA_VERSION || value.packageVersion !== PACKAGE_VERSION || !isSha256(value.inputDigest) || !isRecord(value.files)) return false;
+  return Object.entries(value.files).every(([path, record]) => Boolean(path) && isRecord(record) && isSha256(record.hash) && ["file", "agents-section"].includes(String(record.kind)) && typeof record.executable === "boolean" && typeof record.userEditable === "boolean" && typeof record.provenance === "string" && record.provenance.length > 0);
+}
+
+function isRepositoryModel(value: unknown): value is RepositoryModel {
+  if (!isRecord(value) || value.schemaVersion !== MODEL_SCHEMA_VERSION || value.packageVersion !== PACKAGE_VERSION || !isRecord(value.repository) || typeof value.repository.name !== "string" || !isSha256(value.repository.inputDigest)) return false;
+  if (!Array.isArray(value.evidence) || !value.evidence.every((item) => isRecord(item) && item.status === "observed" && typeof item.id === "string" && typeof item.path === "string" && typeof item.detector === "string" && isSha256(item.excerptHash))) return false;
+  if (!Array.isArray(value.modules) || !value.modules.every((item) => isRecord(item) && item.status === "observed" && typeof item.name === "string" && typeof item.path === "string" && stringArray(item.evidenceIds))) return false;
+  if (!isRecord(value.android) || !stringArray(value.android.manifestFiles) || !stringArray(value.android.buildTypes) || !stringArray(value.android.productFlavors) || !findingArray(value.android.entryPoints) || !findingArray(value.android.representativeSourcePackages)) return false;
+  if (!isRecord(value.navigation) || !findingArray(value.navigation.approach) || !Array.isArray(value.navigation.nodes) || !Array.isArray(value.navigation.edges)) return false;
+  return findingArray(value.stack) && findingArray(value.architecture) && findingArray(value.features) && findingArray(value.tests) && findingArray(value.quality) && ["not-run", "accepted"].includes(String(value.analysisStatus)) && Array.isArray(value.analysis);
+}
+
+function isWorkflowConfig(value: unknown): value is WorkflowConfig {
+  if (!isRecord(value) || value.schemaVersion !== 1 || !stringArray(value.exclusions) || !stringArray(value.protectedPaths) || !isRecord(value.analysis) || !positive(value.analysis.timeoutSeconds) || !isRecord(value.integrations) || typeof value.integrations.figma !== "boolean" || !isRecord(value.verification)) return false;
+  if (!positive(value.verification.timeoutSeconds) || !stringArray(value.verification.fastChecks) || !stringArray(value.verification.fullChecks) || !isRecord(value.verification.moduleChecks)) return false;
+  return Object.values(value.verification.moduleChecks).every(stringArray);
+}
+
+function findingArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => isRecord(item) && ["observed", "inferred", "recommended", "unknown"].includes(String(item.status)) && stringArray(item.evidenceIds) && (item.confidence === null || typeof item.confidence === "number") && (item.reasoning === null || typeof item.reasoning === "string"));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function stringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function isSha256(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function executableAvailable(root: string, command: string): boolean {
+  const normalized = command.replaceAll("\\", "/");
+  if (isAbsolute(command) || normalized.includes("/")) {
+    if (existsSync(resolve(root, command))) return true;
+    return process.platform === "win32" && normalized === "./gradlew" && existsSync(resolve(root, "gradlew.bat"));
+  }
+  const extensions = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
+  return (process.env.PATH ?? "").split(delimiter).some((directory) => extensions.some((extension) => existsSync(resolve(directory, `${command}${extension}`))));
+}
+
+function checkLinks(root: string, path: string, content: string, errors: string[]): void {
+  for (const match of content.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+    const target = match[1]?.split("#")[0]?.trim();
+    if (!target || /^(?:https?:|mailto:|#)/.test(target)) continue;
+    if (!existsSync(resolve(root, dirname(path), decodeURIComponent(target)))) errors.push(`Broken link in ${path}: ${target}`);
+  }
+}

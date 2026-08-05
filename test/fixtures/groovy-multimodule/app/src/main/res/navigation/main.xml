@@ -1,0 +1,6 @@
+<navigation xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:id="@+id/main">
+  <fragment android:id="@+id/home" android:name="fixture.HomeFragment">
+    <action android:id="@+id/to_profile" app:destination="@id/profile" />
+  </fragment>
+  <fragment android:id="@+id/profile" android:name="fixture.ProfileFragment" />
+</navigation>

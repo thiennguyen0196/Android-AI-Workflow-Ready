@@ -1,0 +1,4 @@
+interface:
+  display_name: "Refactor Android Code"
+  short_description: "Refactor while preserving behavior"
+  default_prompt: "Use $refactor-code to refactor this code without changing its behavior."

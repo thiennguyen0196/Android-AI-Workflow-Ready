@@ -1,0 +1,4 @@
+interface:
+  display_name: "Perform Android Chore"
+  short_description: "Handle build and maintenance chores"
+  default_prompt: "Use $perform-chore to complete this Android maintenance task with a minimal diff."

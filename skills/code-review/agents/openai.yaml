@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review Android Code"
+  short_description: "Review Android changes for real risks"
+  default_prompt: "Use $code-review to review these Android changes and report evidence-backed findings."

@@ -1,0 +1,11 @@
+export declare function sha256(value: string | Buffer): string;
+export declare function normalizePath(path: string): string;
+export declare function stableStringify(value: unknown): string;
+export declare function readJson<T>(path: string): T | null;
+export declare function git(root: string, args: string[]): string;
+export declare function findGitRoot(start: string): string | null;
+export declare function findAdoptedRoot(start: string): string | null;
+export declare function relativeTo(root: string, path: string): string;
+export declare function matchesGlob(path: string, pattern: string): boolean;
+export declare function isSensitivePath(path: string): boolean;
+export declare function shellWords(command: string): string[];

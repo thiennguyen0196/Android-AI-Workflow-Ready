@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create Android PR"
+  short_description: "Verify and publish an Android change"
+  default_prompt: "Use $create-pr to verify this Android change and prepare an approved pull request."

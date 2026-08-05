@@ -1,0 +1,20 @@
+{
+  "name": "android-ai-workflow",
+  "interface": {
+    "displayName": "Android AI Workflow"
+  },
+  "plugins": [
+    {
+      "name": "android-ai-workflow",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
