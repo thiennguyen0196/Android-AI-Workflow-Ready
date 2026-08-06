@@ -1,5 +1,5 @@
-export const PACKAGE_VERSION = "0.2.0";
-export const MODEL_SCHEMA_VERSION = 2;
+export const PACKAGE_VERSION = "0.3.0";
+export const MODEL_SCHEMA_VERSION = 3;
 export const MANIFEST_SCHEMA_VERSION = 2;
 
 export type EvidenceStatus = "observed" | "inferred" | "recommended" | "unknown";
@@ -64,16 +64,40 @@ export interface GitRemoteInfo {
   provider: "github" | "other" | "unknown";
 }
 
+export type GitChangeKind = "feature" | "fix" | "refactor" | "chore" | "release" | "hotfix" | "other";
+
+export interface GitBranchConvention {
+  kind: GitChangeKind;
+  prefix: string;
+  examples: string[];
+  evidenceIds: string[];
+}
+
+export interface GitTicketConvention {
+  branch: Finding<string>;
+  commit: Finding<string>;
+}
+
+export interface GitPullRequestInfo {
+  contributionGuides: string[];
+  templatePaths: string[];
+  conflicts: string[];
+}
+
 export interface GitRepositoryInfo {
   analyzedCommits: number;
   remotes: GitRemoteInfo[];
   hasGithubRemote: boolean;
   defaultBranch: Finding<string>;
   integrationBranch: Finding<string>;
+  topicBranchBase: Finding<string>;
   branchPrefixes: Array<Finding<string>>;
+  branchConventions: GitBranchConvention[];
   ticketPatterns: Array<Finding<string>>;
+  ticketConvention: GitTicketConvention;
   commitStyle: Finding<string>;
   mergeFlow: Finding<string>;
+  pullRequest: GitPullRequestInfo;
   release: {
     tagPattern: Finding<string>;
     tags: string[];
@@ -131,7 +155,7 @@ export type ProjectManagementProvider = "jira" | "github-projects" | "none";
 export type GitStrategyMode = "accepted" | "facts-only";
 
 export interface AdoptionProfile {
-  schemaVersion: 1;
+  schemaVersion: 2;
   projectManagement: {
     provider: ProjectManagementProvider;
     boardUrl: string | null;

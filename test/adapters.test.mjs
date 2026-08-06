@@ -19,7 +19,7 @@ test("Codex enrichment accepts schema-valid evidence-backed claims", () => {
     const evidenceId = model.evidence[0].id;
     const runner = (command, args, options) => {
       assert.equal(command, "codex");
-      assert.deepEqual(args.slice(0, 6), ["exec", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check"]);
+      assert.deepEqual(args.slice(0, 11), ["exec", "--sandbox", "read-only", "--model", "gpt-5.6-terra", "--config", 'model_reasoning_effort="high"', "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--output-schema"]);
       assert.ok(args.includes("--output-schema"));
       assert.ok(args.includes("--output-last-message"));
       assert.ok(options.input.length > 0);

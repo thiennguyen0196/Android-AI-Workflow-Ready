@@ -1,4 +1,4 @@
-# Android AI Workflow v0.2.0
+# Android AI Workflow v0.3.0
 
 A Codex-first plugin and CLI that adopts an existing Android repository without imposing a new architecture or silently replacing developer configuration.
 
@@ -35,7 +35,7 @@ npx @thiennguyen0196/android-ai-workflow@latest uninstall --dry-run
 
 The optional Codex analysis pass receives only redacted, bounded repository evidence and runs in a read-only ephemeral session. `--no-ai` keeps adoption fully deterministic. `--yes` approves the displayed setup only; it never approves a push, PR, issue, or GitHub Project write.
 
-Bare non-interactive CLI initialization remains automation-friendly and uses safe defaults: no project-management provider, facts-only git guidance, the three development flows plus team review, and the `repo-explorer`, `critic-reviewer`, and `test-writer` agents. `create-pr` is added only when a GitHub remote is observed. The guided plugin always passes the developer's choices explicitly instead.
+Bare non-interactive CLI initialization remains automation-friendly and uses safe defaults: no project-management provider, facts-only git guidance, brainstorming plus the three development flows and team review, and the required planner/implementer/explorer/review/test agents. `create-pr` is added only when a GitHub remote is observed. The guided plugin always passes the developer's choices explicitly instead.
 
 Workflow choices can be supplied explicitly:
 
@@ -44,8 +44,8 @@ android-ai init --yes --no-ai \
   --project-management jira \
   --board-url https://example.atlassian.net/jira/software/projects/MOB/boards/1 \
   --project-key MOB \
-  --skills fix-bug-flow,new-feature-flow,refactor-flow,create-jira,solve-jira,team-review \
-  --agents repo-explorer,critic-reviewer,test-writer,android-architect \
+  --skills brainstorm-android-task,fix-bug-flow,new-feature-flow,refactor-flow,create-jira,solve-jira,team-review \
+  --agents android-planner,android-implementer,repo-explorer,critic-reviewer,test-writer,android-architect \
   --git-strategy facts-only
 ```
 
@@ -60,7 +60,7 @@ AGENTS.md                         managed section, preserving existing guidance
 .android-ai/                     scanner config, workflow profile, evidence, report, ownership hashes
 .agents/references/              git strategy and project-management guidance
 .agents/skills/                  selected repository-local workflow skills only
-.codex/agents/                   selected specialists; only test-writer can edit test sources
+.codex/agents/                   pinned planner, implementer, explorer, and review specialists
 .codex/config.toml               managed hook section, preserving developer-owned TOML
 .codex/hooks/                    cross-platform project-tool credential check
 docs/architecture/               overview, modules, navigation, and data flow
@@ -83,15 +83,17 @@ External setup and shared plugin actions (connector steps are guidance only):
 
 ## Project management, skills, and agents
 
-The generated workflow profile is `.android-ai/workflow.json`. Ordinary `update` reuses it. Interactive terminal `update --configure` uses the CLI questionnaire; plugin-guided reconfiguration repeats the conversational selection and passes every choice as a flag. Available repository skills are `android-cli`, `create-jira`, `create-github-task`, `create-pr`, `fix-bug-flow`, `new-feature-flow`, `refactor-flow`, `release`, `solve-jira`, `solve-github-task`, `team-review`, and `todo-scan`.
+The generated workflow profile is `.android-ai/workflow.json`. Ordinary `update` reuses it. Schema-1 profiles with development flows migrate during the previewed update by adding brainstorming, planner, and implementer dependencies. Interactive terminal `update --configure` uses the CLI questionnaire; plugin-guided reconfiguration repeats the conversational selection and passes every choice as a flag. Available repository skills are `android-cli`, `brainstorm-android-task`, `create-jira`, `create-github-task`, `create-pr`, `fix-bug-flow`, `new-feature-flow`, `refactor-flow`, `release`, `solve-jira`, `solve-github-task`, `team-review`, and `todo-scan`.
 
 Adopted skills contain their execution guidance directly and do not depend on the shared plugin's `fix-bug`, `implement-new-feature`, or `refactor-code` skills. Their local composition is:
 
 ```text
 solve-jira / solve-github-task
 └── fix-bug-flow | new-feature-flow | refactor-flow
-    ├── team-review       optional when selected
-    └── create-pr         only on an explicit publication request
+    ├── brainstorm-android-task → android-planner → developer approval
+    ├── tracked plan + branch → android-implementer / test-writer
+    ├── team-review → main-agent fresh verification
+    └── create-pr only on an explicit publication request
 
 todo-scan
 └── create-jira | create-github-task
@@ -103,13 +105,27 @@ android-cli / release
 
 The plugin-level skills under the installed plugin remain available before adoption and for direct tasks. Repository-local skills under `.agents/skills` are the self-contained workflow used after adoption.
 
-Available agents are `repo-explorer`, `critic-reviewer`, `test-writer`, `android-architect`, and `api-compat-checker`. All are read-only except `test-writer`, whose instructions limit writes to existing test source sets and require handing the patch back to the main agent.
+Every feature, bug fix, and refactor follows `ticket/context analysis → Sol plan → developer approval → tracked plan + branch → Terra implementation → Sol review → fresh verification`. Approved plans are copied verbatim to `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md`; they are developer-owned, tracked in the PR, and survive workflow update or uninstall. TDD is opt-in and recorded in the plan. Selected TDD requires observed red-to-green evidence; otherwise the workflow still adds the smallest useful coverage.
+
+| Agent | Model / effort | Access | Use |
+| --- | --- | --- | --- |
+| `android-planner` | `gpt-5.6-sol` / `xhigh` | Read-only | Requirements, repository inspection, approval-ready plan |
+| `android-architect` | `gpt-5.6-sol` / `xhigh` | Read-only | Lifecycle, state ownership, module placement |
+| `critic-reviewer` | `gpt-5.6-sol` / `xhigh` | Read-only | Correctness and regression review |
+| `api-compat-checker` | `gpt-5.6-sol` / `high` | Read-only | Source, binary, behavioral, persistence, and serialization compatibility |
+| `android-implementer` | `gpt-5.6-terra` / `high` | Production-plan write | Approved production steps only; stops on plan drift |
+| `test-writer` | `gpt-5.6-terra` / `high` | Test-source write | Requested tests or confirmed gaps |
+| `repo-explorer` | `gpt-5.6-terra` / `medium` | Read-only | Large read-heavy discovery |
+
+Production writes run sequentially. Independent read-only reviews may run in parallel. The main agent owns branch preparation, plan persistence, diff inspection, integration, and fresh verification.
 
 GitHub workflows prefer `github@openai-curated`. JIRA workflows prefer `atlassian-rovo@openai-curated-remote`. Installation and authentication are reported as external setup and are never silently performed. A connector fallback uses `gh auth status` for GitHub or the configured JIRA token environment variable; token values are never stored or printed.
 
 ## Git strategy and trusted project hooks
 
-The scanner reads at most 200 local commits plus bounded local refs, remotes, and tags. It detects likely default and integration branches, branch and ticket patterns, commit style, merge flow, and release evidence without fetching. Findings remain proposals in `.agents/references/git-strategy.md` unless the developer selects `--git-strategy accept`.
+The scanner reads at most 200 local commits plus bounded local refs, remotes, tags, and first-parent histories. It also discovers developer-owned `AGENTS.md`, contribution/workflow documentation, merged topic branches, ticket placement, release flow, and every supported GitHub PR-template location without fetching. Evidence precedence is explicit override, root `AGENTS.md`, contribution/workflow docs, first-parent merges, refs/history, then fallback. Conflicts stay visible. `facts-only` requires confirmation before branch/commit use; `accept` makes the exact displayed topic-base, branch, ticket, commit, PR-base, release exception, and template policy authoritative.
+
+Feature/fix work without a task ID stops for an ID or explicit one-task waiver. When no repository pattern exists, JIRA uses `feat/APP-123-short-slug` and `feat(APP-123): ...`; GitHub issues use `feat/issue-123-short-slug` and `feat: ... (#123)`. Pull requests preserve all selected template headings and checklists; if no template exists, `create-pr` uses its embedded standard body.
 
 The managed `.codex/config.toml` section enables project hooks and invokes `.codex/hooks/check-project-tools.mjs` at session start and before matching shell fallbacks. Codex project configuration applies only after the repository is trusted. Review this generated hook and configuration before trusting a repository. An existing project `.codex/hooks.json` is treated as a conflict so one project layer never contains two hook representations.
 
@@ -119,7 +135,8 @@ The managed `.codex/config.toml` section enables project hooks and invokes `.cod
 - Claims are status-labeled as observed, inferred, recommended, or unknown with evidence IDs.
 - Existing unowned file collisions stop as conflicts, even with `--yes`.
 - Updates replace only unchanged managed content and preserve all content outside the managed sections in `AGENTS.md` and `.codex/config.toml`.
-- v0.2.0 accepts v0.1 manifests for update and uninstall. Obsolete v0.1 agents or skills are deleted only when their hashes still match; modified stale files are preserved with warnings.
+- v0.3.0 accepts older supported manifests for update and uninstall. Obsolete managed agents or skills are deleted only when their hashes still match; modified stale files are preserved with warnings.
+- Developer-owned tracked plans under `docs/ai/plans/` are never added to workflow ownership and survive update or uninstall.
 - Uninstall removes only unchanged owned files or unchanged managed sections.
 - Hook scripts are local, deterministic, time-bounded, and inactive outside adopted repositories.
 

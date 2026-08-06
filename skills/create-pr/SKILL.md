@@ -5,10 +5,40 @@ description: Verify, commit, push, and create a GitHub pull request for intentio
 
 # Create Pull Request
 
-1. Inspect branch, status, diff, remote, and existing PR state. Confirm the intended files and exclude unrelated work.
-2. If `.android-ai/manifest.json` is valid, run `node scripts/verify-ai-change.mjs`. Otherwise use only repository-documented checks and state that the Android AI verifier is unavailable because the repository has not been adopted. Do not hide skipped or failed checks.
-3. Draft a concise title and body covering purpose, implementation, validation, screenshots/manual checks when relevant, risks, and linked work.
-4. Show the exact files to stage, commit message, remote branch, PR base/head, title/body, and verification result. Obtain explicit approval immediately before external actions.
-5. Stage only approved paths, commit, and push with local Git. Prefer the authenticated `github@openai-curated` connector for PR creation; use `gh` when current-branch context or connector coverage requires it.
-6. In an adopted repository, if verification failed and the user explicitly approves proceeding, retry through `gh` with `ANDROID_AI_ALLOW_FAILED_VERIFICATION=<reported-digest>` and disclose failures in the PR. Never fabricate or reuse a different digest. This digest bypass does not apply outside an adopted repository.
-7. Return the confirmed PR URL and check state. Never claim a push or PR succeeded without tool confirmation.
+1. Inspect `AGENTS.md`, accepted Git strategy, current branch/base, status, complete diff, remote, existing PR state, tracked plan, and task ID. Never absorb unrelated worktree changes.
+2. Discover templates case-insensitively at root `PULL_REQUEST_TEMPLATE.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md`, and every `.md` file under `.github/pull_request_template/`. If multiple templates could apply, display them and require the developer to choose.
+3. Preserve every selected template heading, checklist, comment-driven requirement, and required section in its original order. Fill unsupported sections with a justified `N/A`; never delete them. If no template exists, use the embedded standard body below.
+4. Validate the current branch name, resolved PR base, task ID, and every new commit in the base-to-head range against `.agents/references/git-strategy.md`. Feature/fix work without an ID requires an explicit one-task waiver. If a published commit lacks its required ID, stop and propose safe choices; never rewrite published history automatically.
+5. Have the main agent inspect the complete diff and freshly run targeted checks plus `node scripts/verify-ai-change.mjs`. Preserve failures, skipped checks, unavailable device/emulator checks, and the reported digest.
+6. Draft the exact stage paths, commit message, remote branch, base/head, title, template-complete body, draft state, and verification status. Obtain explicit approval immediately before staging, committing, pushing, and creating or updating the PR.
+7. Stage only approved paths, commit, and push with local Git. Prefer authenticated `github@openai-curated`; use `gh` only for connector gaps. A failed adopted-repository verification may proceed only with explicit approval and the exact matching `ANDROID_AI_ALLOW_FAILED_VERIFICATION=<reported-digest>`.
+8. Confirm commit SHA, remote branch, PR URL, base/head, body, draft state, and available checks from tool output. Never claim publication without confirmation.
+
+## Embedded standard PR body
+
+```markdown
+## Summary
+<!-- What problem does this PR solve and for whom? -->
+
+## Related Work
+<!-- Ticket/issue/design links. Use N/A with a reason only when no item exists. -->
+
+## Changes
+<!-- Intentional behavior and structural changes. -->
+
+## Verification
+<!-- Commands/results plus acceptance-criterion-to-test/manual-check mapping. -->
+
+## Screenshots
+<!-- Required for visible UI changes; otherwise N/A with reason. -->
+
+## Risks / Rollback
+<!-- Compatibility, rollout, monitoring, and rollback details. -->
+
+## Checklist
+- [ ] Branch, base, and task ID follow the accepted Git policy.
+- [ ] Every new commit follows the accepted format and includes the required task ID.
+- [ ] The complete diff contains only intentional changes.
+- [ ] Fresh targeted checks and verify-ai-change passed, or failures are disclosed.
+- [ ] Tests, documentation, accessibility, privacy, compatibility, and screenshots are updated or marked N/A with reasons.
+```

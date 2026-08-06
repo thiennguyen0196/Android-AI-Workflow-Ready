@@ -1,6 +1,6 @@
 import type { AdoptionProfile, GitStrategyMode, ProjectManagementProvider, RepositoryModel } from "./types.js";
-export declare const SKILL_NAMES: readonly ["android-cli", "create-jira", "create-github-task", "create-pr", "fix-bug-flow", "new-feature-flow", "refactor-flow", "release", "solve-jira", "solve-github-task", "team-review", "todo-scan"];
-export declare const AGENT_NAMES: readonly ["repo-explorer", "critic-reviewer", "test-writer", "android-architect", "api-compat-checker"];
+export declare const SKILL_NAMES: readonly ["android-cli", "brainstorm-android-task", "create-jira", "create-github-task", "create-pr", "fix-bug-flow", "new-feature-flow", "refactor-flow", "release", "solve-jira", "solve-github-task", "team-review", "todo-scan"];
+export declare const AGENT_NAMES: readonly ["repo-explorer", "critic-reviewer", "test-writer", "android-architect", "api-compat-checker", "android-planner", "android-implementer"];
 export declare const CORE_SKILLS: string[];
 export declare const CORE_AGENTS: string[];
 export declare function defaultProfile(model: RepositoryModel): AdoptionProfile;

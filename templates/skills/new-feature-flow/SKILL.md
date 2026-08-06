@@ -7,30 +7,30 @@ description: Use when adding a new Android screen, flow, behavior, integration, 
 
 ## Boundaries
 
-Implement only the requested behavior and explicit acceptance criteria. Do not bundle opportunistic refactors, dependency upgrades, or speculative extension points.
+Implement only approved behavior and acceptance criteria. Do not begin with code, create a branch before approval, or bundle opportunistic refactors, dependency upgrades, and speculative extension points.
 
 ## Required context
 
-Read the closest `AGENTS.md`, `.android-ai/repository-model.json`, and only the relevant architecture, module, navigation, data-flow, and build references. Establish affected users, acceptance criteria, non-goals, and compatibility constraints.
+Run `brainstorm-android-task` with the complete task packet. Read the closest `AGENTS.md`, repository model, Git strategy, and relevant architecture, module, navigation, data-flow, build, code, tests, and history evidence. Record affected users, explicit and missing criteria, constraints, non-goals, applicable Android corner cases, TDD choice, and compatibility impact.
 
 ## Procedure
 
-1. Locate the nearest working feature with similar UI, state, navigation, persistence, networking, and tests. When selected, use `repo-explorer` for broad discovery; otherwise inspect through the main flow.
-2. Select the smallest placement consistent with observed module and dependency direction. When selected, use `android-architect` only when lifecycle, state ownership, or boundary tradeoffs are material; otherwise make the evidence-backed placement in the main flow.
-3. Define incremental behavior slices and the narrowest test boundary. When practical, add a test that fails for the missing behavior before changing production code.
-4. Implement through existing UI, state, domain, and data patterns. Preserve back navigation, process recreation, coroutine cancellation, accessibility, error/loading states, and public compatibility where applicable.
-5. Add only tests and documentation justified by the changed behavior. Do not add a dependency without approval and repository compatibility evidence.
-6. Run targeted checks after each useful slice, then `node scripts/verify-ai-change.mjs`.
-7. If selected, use the repository-local `team-review` skill for non-trivial work. Use `create-pr` only after an explicit publication request.
+1. Give the refined requirements and repository evidence to read-only `android-planner`. Require a decision-complete plan naming exact modules, symbols, files, behavior slices, tests/manual checks, risks, rollback, task ID, topic base, branch, and tracked plan path.
+2. Display the plan verbatim without mutation and wait for explicit developer approval.
+3. After approval, the main agent creates the compliant branch without absorbing unrelated changes and copies the plan verbatim to `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md`.
+4. Give only the approved production steps to `android-implementer`. Give planned tests to `test-writer`. Run write-capable agents sequentially. If TDD is selected, preserve observed red-to-green evidence; otherwise add the smallest useful coverage.
+5. Stop on material drift. Show a plan delta with reason, scope/risk impact, alternatives, and exact plan edits; obtain renewed approval and update the plan before continuing.
+6. Route `android-architect` only for material lifecycle, state ownership, or module placement and `api-compat-checker` only for affected public, persistence, or serialization contracts. Use `team-review` for non-trivial diffs.
+7. The main agent inspects the full diff and runs fresh targeted checks plus `node scripts/verify-ai-change.mjs` before any completion claim.
 
 ## Verification
 
-Map each acceptance criterion to a test or clearly reported manual/device check. Report unavailable emulator, device, backend, or credential checks as gaps.
+Map every acceptance criterion to an automated test or explicit manual/device check. Report unavailable emulator, device, backend, variant, or credential checks. An implementer or reviewer report is not fresh main-agent evidence.
 
 ## Approvals and stop conditions
 
-Ask before adding dependencies, changing public contracts or schemas, crossing module boundaries, or choosing between materially different product behaviors. Stop when repository evidence cannot support a safe placement.
+Feature work requires a task ID or an explicit one-task waiver. Ask before dependencies, public contracts, schemas, privacy changes, external writes, or materially different behavior. Stop on plan drift, ambiguous base/branch, unprotected unrelated changes, or unsupported placement.
 
 ## Handoff
 
-Report implemented behavior, affected modules, tests and commands, acceptance-criterion coverage, manual checks, and residual risks.
+Report the tracked plan, branch/base, implemented behavior, affected modules, criterion traceability, tests and fresh commands, review verdict, runtime gaps, rollback, and residual risks.

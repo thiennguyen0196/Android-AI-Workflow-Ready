@@ -64,11 +64,12 @@ test("low-confidence git history remains facts-only and does not invent a commit
     assert.equal(model.git.commitStyle.status, "unknown");
     const profile = defaultProfile(model);
     assert.equal(profile.gitStrategy, "facts-only");
-    assert.deepEqual(profile.selectedAgents, ["critic-reviewer", "repo-explorer", "test-writer"]);
+    assert.deepEqual(profile.selectedAgents, ["android-implementer", "android-planner", "critic-reviewer", "repo-explorer", "test-writer"]);
+    assert.ok(profile.selectedSkills.includes("brainstorm-android-task"));
     assert.equal(profile.selectedSkills.includes("create-pr"), false);
     applyChangePlan(root, buildChangePlan(root, model, defaultConfig(), profile));
     assert.match(readFileSync(resolve(root, ".agents/references/git-strategy.md"), "utf8"), /developer confirmation required/);
-    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /proposals only/);
+    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /proposed policy/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -122,7 +123,15 @@ test("profiles enforce provider, solver-flow, GitHub origin, release evidence, a
     const standaloneTodoScan = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["todo-scan"], agents: [], gitStrategy: "facts-only" });
     assert.deepEqual(validateProfile(standaloneTodoScan, model), []);
     const noAgentFlows = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["fix-bug-flow", "new-feature-flow", "refactor-flow"], agents: [], gitStrategy: "facts-only" });
-    assert.deepEqual(validateProfile(noAgentFlows, model), []);
+    assert.match(validateProfile(noAgentFlows, model).join("\n"), /brainstorm-android-task/);
+    assert.match(validateProfile(noAgentFlows, model).join("\n"), /android-planner/);
+    assert.match(validateProfile(noAgentFlows, model).join("\n"), /android-implementer/);
+    const migrated = normalizeProfile({ schemaVersion: 1, projectManagement: { provider: "none" }, selectedSkills: ["fix-bug-flow"], selectedAgents: [], gitStrategy: "facts-only" }, model);
+    assert.equal(migrated.schemaVersion, 2);
+    assert.ok(migrated.selectedSkills.includes("brainstorm-android-task"));
+    assert.ok(migrated.selectedAgents.includes("android-planner"));
+    assert.ok(migrated.selectedAgents.includes("android-implementer"));
+    assert.deepEqual(validateProfile(migrated, model), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -137,25 +146,125 @@ test("generation contains only selected skills and agents and accepted git rules
       provider: "github-projects",
       boardUrl: "https://github.com/orgs/example/projects/1",
       projectKey: null,
-      skills: ["create-github-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "solve-github-task", "team-review"],
-      agents: ["critic-reviewer", "test-writer"],
+      skills: ["brainstorm-android-task", "create-github-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "solve-github-task", "team-review"],
+      agents: ["android-implementer", "android-planner", "critic-reviewer", "test-writer"],
       gitStrategy: "accepted",
     });
     const plan = buildChangePlan(root, model, defaultConfig(), profile);
     assert.deepEqual(plan.conflicts, []);
     applyChangePlan(root, plan);
-    assert.deepEqual(readdirSync(resolve(root, ".agents/skills")).sort(), ["create-github-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "solve-github-task", "team-review"]);
+    assert.deepEqual(readdirSync(resolve(root, ".agents/skills")).sort(), ["brainstorm-android-task", "create-github-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "solve-github-task", "team-review"]);
     for (const name of profile.selectedSkills) {
       const content = readFileSync(resolve(root, `.agents/skills/${name}/SKILL.md`), "utf8");
       for (const reference of [...content.matchAll(/\$([a-z][a-z0-9-]+)/g)].map((match) => match[1])) {
         assert.equal(existsSync(resolve(root, `.agents/skills/${reference}/SKILL.md`)), true, `${name} references missing ${reference}`);
       }
     }
-    assert.deepEqual(readdirSync(resolve(root, ".codex/agents")).sort(), ["critic-reviewer.toml", "test-writer.toml"]);
+    assert.deepEqual(readdirSync(resolve(root, ".codex/agents")).sort(), ["android-implementer.toml", "android-planner.toml", "critic-reviewer.toml", "test-writer.toml"]);
     assert.match(readFileSync(resolve(root, ".codex/agents/test-writer.toml"), "utf8"), /sandbox_mode = "workspace-write"[\s\S]*src\/test/);
     assert.match(readFileSync(resolve(root, ".codex/agents/critic-reviewer.toml"), "utf8"), /sandbox_mode = "read-only"/);
-    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /confirmed branch, ticket, commit, merge, and release rules/);
+    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /confirmed topic-base, branch, ticket, commit, PR-base, template, merge, and release rules/);
     assert.equal(existsSync(resolve(root, ".agents/references/release.md")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("git guidance precedence resolves develop flow and surfaces PR-template conflicts", () => {
+  const root = fixture();
+  try {
+    commit(root, "chore: initial app");
+    git(root, "checkout", "-qb", "develop");
+    writeFileSync(resolve(root, "AGENTS.md"), "# Development\n\nAlways branch from `develop`. Pull requests target `develop`.\n");
+    writeFileSync(resolve(root, "CONTRIBUTING.md"), "Create a topic branch from where to base the contribution. This is usually main.\nSubmit a pull request to example/android.\n");
+    mkdirSync(resolve(root, ".github/pull_request_template"), { recursive: true });
+    mkdirSync(resolve(root, "docs"), { recursive: true });
+    writeFileSync(resolve(root, ".github/PULL_REQUEST_TEMPLATE.md"), "## Summary\n");
+    writeFileSync(resolve(root, "docs/PULL_REQUEST_TEMPLATE.md"), "## Verification\n");
+    writeFileSync(resolve(root, ".github/pull_request_template/bug.md"), "## Reproduction\n");
+    commit(root, "docs: define develop workflow (#40)");
+    git(root, "checkout", "-qb", "feat/APP-123-profile");
+    writeFileSync(resolve(root, "profile.txt"), "profile\n");
+    commit(root, "feat(APP-123): add profile");
+    git(root, "checkout", "-q", "develop");
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "-qm", "Merge pull request #123 from example/feat/APP-123-profile", "feat/APP-123-profile");
+    git(root, "branch", "fix/issue-234-retry");
+    git(root, "remote", "add", "origin", "https://github.com/example/android.git");
+    git(root, "update-ref", "refs/remotes/origin/main", "main");
+    git(root, "update-ref", "refs/remotes/origin/develop", "develop");
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+    const model = scanRepository(root, defaultConfig());
+    assert.equal(model.schemaVersion, 3);
+    assert.equal(model.git.defaultBranch.value, "main");
+    assert.equal(model.git.integrationBranch.value, "develop");
+    assert.equal(model.git.topicBranchBase.value, "develop");
+    assert.equal(model.git.topicBranchBase.status, "observed");
+    assert.ok(model.git.branchConventions.some((item) => item.kind === "feature" && item.prefix === "feat/"));
+    assert.ok(model.git.ticketPatterns.some((item) => item.value === "APP-<number>"));
+    assert.ok(model.git.pullRequest.contributionGuides.includes("AGENTS.md"));
+    assert.deepEqual(model.git.pullRequest.templatePaths, [".github/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template/bug.md", "docs/PULL_REQUEST_TEMPLATE.md"]);
+    assert.match(model.git.pullRequest.conflicts.join("\n"), /CONTRIBUTING\.md.*main.*AGENTS\.md.*develop/i);
+    assert.match(model.git.pullRequest.conflicts.join("\n"), /Multiple default pull-request templates/);
+
+    const profile = profileFor(model, { provider: "jira", boardUrl: "https://example.atlassian.net/projects/APP", projectKey: "APP", skills: [], agents: [], gitStrategy: "accepted" });
+    applyChangePlan(root, buildChangePlan(root, model, defaultConfig(), profile));
+    const strategy = readFileSync(resolve(root, ".agents/references/git-strategy.md"), "utf8");
+    assert.match(strategy, /Accepted exact policy/);
+    assert.match(strategy, /from `develop`[\s\S]*targets `develop`/);
+    assert.match(strategy, /`feat\/APP-123-short-slug`/);
+    assert.match(strategy, /`feat\(APP-123\): short description`/);
+    assert.match(strategy, /Multiple default pull-request templates/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("generated agents pin models, effort, sandbox, contracts, and write boundaries", () => {
+  const root = fixture();
+  try {
+    const model = scanRepository(root, defaultConfig());
+    const expected = {
+      "android-planner": ["gpt-5.6-sol", "xhigh", "read-only"],
+      "android-architect": ["gpt-5.6-sol", "xhigh", "read-only"],
+      "critic-reviewer": ["gpt-5.6-sol", "xhigh", "read-only"],
+      "api-compat-checker": ["gpt-5.6-sol", "high", "read-only"],
+      "android-implementer": ["gpt-5.6-terra", "high", "workspace-write"],
+      "test-writer": ["gpt-5.6-terra", "high", "workspace-write"],
+      "repo-explorer": ["gpt-5.6-terra", "medium", "read-only"],
+    };
+    const profile = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: [], agents: Object.keys(expected), gitStrategy: "facts-only" });
+    applyChangePlan(root, buildChangePlan(root, model, defaultConfig(), profile));
+    for (const [name, [agentModel, effort, sandbox]] of Object.entries(expected)) {
+      const content = readFileSync(resolve(root, `.codex/agents/${name}.toml`), "utf8");
+      assert.match(content, new RegExp(`model = "${agentModel.replaceAll(".", "\\.")}"`));
+      assert.match(content, new RegExp(`model_reasoning_effort = "${effort}"`));
+      assert.match(content, new RegExp(`sandbox_mode = "${sandbox}"`));
+      assert.match(content, /Required inputs:/);
+      assert.match(content, /Return:/);
+      assert.match(content, /Scope limits:|Write boundary:/);
+      assert.match(content, /Stop/i);
+    }
+    assert.match(readFileSync(resolve(root, ".codex/agents/android-implementer.toml"), "utf8"), /only the verbatim developer-approved execution plan[\s\S]*Plan Delta/);
+    assert.match(readFileSync(resolve(root, ".codex/agents/test-writer.toml"), "utf8"), /edit only existing test source sets[\s\S]*Never edit production code/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("developer-owned tracked plans survive update and uninstall", () => {
+  const root = fixture();
+  try {
+    applyChangePlan(root, buildChangePlan(root, scanRepository(root, defaultConfig()), defaultConfig()));
+    const planPath = resolve(root, "docs/ai/plans/2026-08-07-APP-123-profile.md");
+    mkdirSync(dirname(planPath), { recursive: true });
+    writeFileSync(planPath, "# Approved plan\n\nTDD: opt-in, not selected.\n");
+    const manifest = JSON.parse(readFileSync(resolve(root, ".android-ai/manifest.json"), "utf8"));
+    assert.equal(manifest.files["docs/ai/plans/2026-08-07-APP-123-profile.md"], undefined);
+    applyChangePlan(root, buildChangePlan(root, scanRepository(root, defaultConfig()), defaultConfig()));
+    assert.equal(readFileSync(planPath, "utf8"), "# Approved plan\n\nTDD: opt-in, not selected.\n");
+    applyChangePlan(root, buildUninstallPlan(root));
+    assert.equal(readFileSync(planPath, "utf8"), "# Approved plan\n\nTDD: opt-in, not selected.\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -274,7 +383,7 @@ test("CLI supports safe defaults, explicit configuration, update --configure, an
     const reused = spawnSync(process.execPath, [cli, "update", "--dry-run", "--no-ai"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
     assert.equal(reused.status, 0, reused.stderr);
     assert.match(reused.stdout, /No repository file changes/);
-    const configured = spawnSync(process.execPath, [cli, "update", "--configure", "--dry-run", "--no-ai", "--project-management", "jira", "--board-url", "https://example.atlassian.net/projects/MOB", "--project-key", "mob", "--skills", "create-jira,fix-bug-flow,new-feature-flow,refactor-flow,solve-jira", "--agents", "repo-explorer", "--git-strategy", "accept"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    const configured = spawnSync(process.execPath, [cli, "update", "--configure", "--dry-run", "--no-ai", "--project-management", "jira", "--board-url", "https://example.atlassian.net/projects/MOB", "--project-key", "mob", "--skills", "brainstorm-android-task,create-jira,fix-bug-flow,new-feature-flow,refactor-flow,solve-jira", "--agents", "android-planner,android-implementer,repo-explorer", "--git-strategy", "accept"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
     assert.equal(configured.status, 0, configured.stderr);
     assert.match(configured.stdout, /"provider": "jira"/);
     assert.match(configured.stdout, /"projectKey": "MOB"/);
@@ -291,7 +400,8 @@ test("bootstrap skill owns guided non-TTY selection and preserves deterministic 
   assert.doesNotMatch(skill, /Let interactive setup collect/i);
   assert.match(skill, /Do not rely on the CLI questionnaire[\s\S]*Own every choice in this conversation/i);
   assert.match(skill, /choose skills, including `none`[\s\S]*never pre-approve/i);
-  assert.match(skill, /solve-jira[\s\S]*solve-github-task[\s\S]*includes all three development flows/i);
+  assert.match(skill, /solve-jira[\s\S]*solve-github-task[\s\S]*includes brainstorming and all three development flows/i);
+  assert.match(skill, /Every selected development flow includes `brainstorm-android-task`, `android-planner`, and `android-implementer`/i);
   assert.match(skill, /team-review[\s\S]*includes `critic-reviewer` and `test-writer`/i);
   assert.match(skill, /create-pr[\s\S]*GitHub task skills only when a GitHub remote was observed/i);
   assert.match(skill, /Do not combine JIRA and GitHub task skills/i);
@@ -318,15 +428,16 @@ test("adopted skill templates are self-contained, substantive, and locally compo
   const headings = ["Boundaries", "Required context", "Procedure", "Verification", "Approvals and stop conditions", "Handoff"];
   const forbidden = [/\$fix-bug(?![a-z0-9-])/, /\$implement-new-feature(?![a-z0-9-])/, /\$refactor-code(?![a-z0-9-])/, /installed plugin skill/i, /(?:^|[\s`])(?:\.\/)?skills\/(?:fix-bug|implement-new-feature|refactor-code)/m];
   const behaviorContracts = {
-    "fix-bug-flow": /root-cause hypothesis[\s\S]*regression test[\s\S]*smallest repository-native production fix/i,
-    "new-feature-flow": /acceptance criteria[\s\S]*test boundary[\s\S]*existing UI, state, domain, and data patterns/i,
-    "refactor-flow": /invariants[\s\S]*green targeted baseline[\s\S]*behavior/i,
+    "brainstorm-android-task": /explicit acceptance criteria[\s\S]*Android corner cases[\s\S]*android-planner[\s\S]*explicit developer approval/i,
+    "fix-bug-flow": /root-cause hypothesis[\s\S]*android-planner[\s\S]*regression[\s\S]*freshly runs/i,
+    "new-feature-flow": /acceptance criteria[\s\S]*android-planner[\s\S]*android-implementer[\s\S]*fresh targeted checks/i,
+    "refactor-flow": /invariants[\s\S]*green targeted baseline[\s\S]*android-planner[\s\S]*preserved invariants/i,
     "solve-github-task": /Classify[\s\S]*\$fix-bug-flow[\s\S]*\$new-feature-flow[\s\S]*\$refactor-flow/i,
     "solve-jira": /Classify[\s\S]*\$fix-bug-flow[\s\S]*\$new-feature-flow[\s\S]*\$refactor-flow/i,
     "team-review": /severity[\s\S]*test-writer[\s\S]*ready with fixes/i,
     "todo-scan": /Group duplicates[\s\S]*task drafts[\s\S]*explicit approval/i,
     release: /full configured verification[\s\S]*external mutation[\s\S]*explicit approval/i,
-    "create-pr": /stage only approved paths[\s\S]*push[\s\S]*PR URL/i,
+    "create-pr": /If one template applies[\s\S]*preserve every heading[\s\S]*multiple templates[\s\S]*stage only approved files[\s\S]*PR URL/i,
   };
 
   for (const name of SKILL_NAMES) {
@@ -340,6 +451,33 @@ test("adopted skill templates are self-contained, substantive, and locally compo
     }
     if (behaviorContracts[name]) assert.match(content, behaviorContracts[name], `${name} is missing its core behavior contract`);
   }
+});
+
+test("development and PR skills encode approval, drift, TDD, corner-case, and fresh-evidence gates", () => {
+  const skillRoot = resolve(here, "../templates/skills");
+  const brainstorm = readFileSync(resolve(skillRoot, "brainstorm-android-task/SKILL.md"), "utf8");
+  for (const cornerCase of ["process recreation", "deep links", "coroutine cancellation", "offline/retry/idempotency", "state restoration", "permissions", "accessibility", "localization", "privacy/security", "persistence/schema compatibility", "performance", "build variants", "public API impact"]) {
+    assert.match(brainstorm, new RegExp(cornerCase.replace("/", "\\/"), "i"));
+  }
+  assert.match(brainstorm, /acceptance criterion[\s\S]*automated test or explicit manual\/device check/i);
+  assert.match(brainstorm, /Display the plan verbatim without mutation and wait for explicit developer approval/i);
+
+  for (const name of ["new-feature-flow", "fix-bug-flow", "refactor-flow"]) {
+    const content = readFileSync(resolve(skillRoot, `${name}/SKILL.md`), "utf8");
+    assert.match(content, /copies the plan verbatim to `docs\/ai\/plans\/YYYY-MM-DD-<task-id>-<slug>\.md`/i);
+    assert.match(content, /TDD (?:is|was) selected[\s\S]*red-to-green evidence/i);
+    assert.match(content, /material plan drift|material drift/i);
+    assert.match(content, /renewed approval[\s\S]*update(?:d)? the (?:tracked )?plan/i);
+    assert.match(content, /main agent inspects the (?:full|complete) diff[\s\S]*fresh/i);
+    assert.match(content, /node scripts\/verify-ai-change\.mjs/);
+  }
+
+  const createPr = readFileSync(resolve(skillRoot, "create-pr/SKILL.md"), "utf8");
+  for (const location of ["root `PULL_REQUEST_TEMPLATE.md`", "`.github/PULL_REQUEST_TEMPLATE.md`", "`docs/PULL_REQUEST_TEMPLATE.md`", "`.github/pull_request_template/`"]) assert.match(createPr, new RegExp(location.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+  assert.match(createPr, /preserve every heading, checklist, HTML-comment requirement, and required section/i);
+  assert.match(createPr, /justified `N\/A`/i);
+  assert.match(createPr, /every new base-to-head commit[\s\S]*published commit[\s\S]*do not rewrite it automatically/i);
+  for (const heading of ["Summary", "Related Work", "Changes", "Verification", "Screenshots", "Risks / Rollback", "Checklist"]) assert.match(createPr, new RegExp(`^## ${heading.replace("/", "\\/")}$`, "m"));
 });
 
 function fixture(name = "compose-kts") {

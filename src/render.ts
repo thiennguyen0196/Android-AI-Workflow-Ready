@@ -84,15 +84,16 @@ export function renderAgentsSection(model: RepositoryModel, profile: AdoptionPro
   const moduleSummary = model.modules.map((module) => `${module.name} (${module.type})`).join(", ") || "unknown";
   const commands = model.ci.gradleCommands.length ? model.ci.gradleCommands.map((command) => `  - \`${command}\``).join("\n") : "  - No repository-proven verification command was found; configure `.android-ai/config.json` before claiming checks passed.";
   const gitRule = profile.gitStrategy === "accepted"
-    ? "Follow the confirmed branch, ticket, commit, merge, and release rules in `.agents/references/git-strategy.md`."
-    : "Treat `.agents/references/git-strategy.md` as observed facts and proposals only; ask before promoting any convention to a rule.";
+    ? "Follow the confirmed topic-base, branch, ticket, commit, PR-base, template, merge, and release rules in `.agents/references/git-strategy.md`."
+    : "Treat `.agents/references/git-strategy.md` as a proposed policy; obtain developer confirmation before creating a branch or commit.";
   const pmRule = profile.projectManagement.provider === "none"
     ? "No project-management system is configured. Do not create or update external work items."
     : `Use the ${profile.projectManagement.provider} connector-first workflow in \`.agents/references/project-management.md\`; external mutations still require explicit approval.`;
   const testWriterRule = profile.selectedAgents.includes("test-writer")
     ? "The `test-writer` agent may edit only test sources and hands its patch to the main agent for review."
     : "Use the main agent for test edits because no write-capable test agent is selected.";
-  const agentMode = profile.selectedAgents.includes("test-writer") ? "Agents are advisory and read-only except `test-writer` within test sources." : "Selected agents are advisory and read-only.";
+  const writeAgents = [profile.selectedAgents.includes("android-implementer") ? "`android-implementer` within the approved production plan" : "", profile.selectedAgents.includes("test-writer") ? "`test-writer` within test sources" : ""].filter(Boolean);
+  const agentMode = writeAgents.length ? `Agents are read-only except ${writeAgents.join(" and ")}.` : "Selected agents are advisory and read-only.";
   return `${AGENTS_START}
 ## Android AI workflow
 
@@ -110,11 +111,21 @@ Modules: ${moduleSummary}
 
 - Run targeted verification through \`node scripts/verify-ai-change.mjs\`; do not claim unavailable emulator or device checks ran.
 - Add tests in the existing source set and style. ${testWriterRule}
+- Establish a green targeted baseline before refactors and risk-sensitive changes. Map every acceptance criterion to an automated test or explicit manual check.
+
+### Planning and delivery rules
+
+- Feature, fix, and refactor work starts with \`brainstorm-android-task\`: inspect the full task context, repository flow, and relevant history before planning.
+- The read-only \`android-planner\` must produce a decision-complete plan. Display it without mutating the repository and wait for explicit developer approval.
+- After approval, the main agent prepares a compliant branch without absorbing unrelated changes and copies the approved plan verbatim to \`docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md\`. These plan files are user-owned and must survive workflow update or uninstall.
+- Give only the approved plan to \`android-implementer\`. Material plan drift requires a displayed delta, renewed approval, and an updated tracked plan before production edits continue.
+- TDD is opt-in and recorded in the plan. When selected, preserve observed red-to-green evidence; otherwise add the smallest useful coverage. The main agent inspects the final diff and runs fresh targeted checks plus \`verify-ai-change\` before any completion or PR claim.
 
 ### Security and dependency rules
 
 - Never read, persist, or print secrets. Do not edit generated, vendored, keystore, signing, credential, or build-output paths.
 - Ask before adding or upgrading dependencies. Prefer existing catalog and convention-plugin patterns; verify compatibility and licensing where the repository documents them.
+- Ask before changing public contracts, persistence schemas, serialization formats, generated-file policy, or performing any external write. Disclose when device or emulator verification is unavailable.
 
 ### Git and project-management rules
 
@@ -126,7 +137,7 @@ Modules: ${moduleSummary}
 
 - Selected skills: ${profile.selectedSkills.map((name) => `\`${name}\``).join(", ") || "none"}. Use the narrowest applicable skill from \`.agents/skills\`.
 - Selected agents: ${profile.selectedAgents.map((name) => `\`${name}\``).join(", ") || "none"}. ${agentMode}
-- The main agent owns production edits, integration, verification claims, and final decisions.
+- The main agent owns branch preparation, tracked-plan persistence, diff inspection, production integration, fresh verification claims, and final decisions.
 
 Repository-proven commands:
 ${commands}
@@ -370,6 +381,10 @@ Generator: android-ai-workflow ${model.packageVersion} · Input \`${model.reposi
 - Show repository, branch/item, title, body, labels, assignees, project, and field mutations before requesting approval.
 - Never push, create a PR/issue, or mutate a Project from an implied request.
 - Run the generated verifier before PR creation. Disclose failed checks and require a matching verification digest for an explicitly approved bypass.
+- Pull-request templates: ${inlinePaths(model.git.pullRequest.templatePaths)}
+- Contribution/workflow guidance: ${inlinePaths(model.git.pullRequest.contributionGuides)}
+- When multiple templates apply, require the developer to choose. Preserve every selected heading, checklist, and required section; use justified \`N/A\` values rather than deleting sections.
+- If no template exists, use the embedded standard body in the repository-local \`create-pr\` skill.
 
 Detected CI: ${inlinePaths(model.ci.files)}
 `;
@@ -378,22 +393,58 @@ Detected CI: ${inlinePaths(model.ci.files)}
 function gitStrategyReference(model: RepositoryModel, profile: AdoptionProfile): string {
   const mode = profile.gitStrategy === "accepted" ? "Accepted repository rules" : "Proposed facts — developer confirmation required";
   const rule = (label: string, value: Finding<string>): string => `- ${label}: ${value.value ? `\`${value.value}\`` : "Unknown"} (${value.status}${value.confidence === null ? "" : `, confidence ${value.confidence}`})${value.reasoning ? ` — ${value.reasoning}` : ""}`;
+  const detectedJira = model.git.ticketPatterns.map((item) => item.value).find((value) => value && /^[A-Z][A-Z0-9]+-<number>$/.test(value));
+  const jiraKey = profile.projectManagement.provider === "jira" ? profile.projectManagement.projectKey : detectedJira?.replace(/-<number>$/, "") ?? null;
+  const githubIssues = profile.projectManagement.provider === "github-projects" || model.git.ticketPatterns.some((item) => item.value === "#<issue-number>");
+  const featureBranch = jiraKey ? `feat/${jiraKey}-123-short-slug` : githubIssues ? "feat/issue-123-short-slug" : "feat/<task-id>-short-slug";
+  const fixBranch = jiraKey ? `fix/${jiraKey}-123-short-slug` : githubIssues ? "fix/issue-123-short-slug" : "fix/<task-id>-short-slug";
+  const featureCommit = jiraKey ? `feat(${jiraKey}-123): short description` : githubIssues ? "feat: short description (#123)" : "feat(<task-id>): short description";
+  const fixCommit = jiraKey ? `fix(${jiraKey}-123): short description` : githubIssues ? "fix: short description (#123)" : "fix(<task-id>): short description";
+  const topicBase = model.git.topicBranchBase.value ?? model.git.defaultBranch.value ?? "<developer-confirmed-base>";
+  const releaseBase = model.git.defaultBranch.value ?? topicBase;
+  const conventions = model.git.branchConventions.length
+    ? model.git.branchConventions.map((item) => `- ${item.kind}: \`${item.prefix}<task-id>-<slug>\` (examples: ${item.examples.map((example) => `\`${example}\``).join(", ") || "none retained"})`).join("\n")
+    : "- No repository-specific topic prefixes were proven; use the standard policy below.";
+  const conflicts = model.git.pullRequest.conflicts.length ? model.git.pullRequest.conflicts.map((item) => `- ${item}`).join("\n") : "- None detected.";
   return `# Git strategy
 
 Generator: android-ai-workflow ${model.packageVersion} · ${mode}
 
-The scanner inspected only local refs, remotes, tags, and the latest ${model.git.analyzedCommits} commits. It did not fetch.
+The scanner inspected repository guidance, local refs/remotes/tags, bounded first-parent histories, and the latest ${model.git.analyzedCommits} commits. It did not fetch. Evidence precedence is: explicit developer/base override; developer-owned root \`AGENTS.md\`; contribution/workflow documentation; first-parent merge evidence; refs and bounded commit history; standard fallback.
 
 ${rule("Default branch", model.git.defaultBranch)}
 ${rule("Integration branch", model.git.integrationBranch)}
+${rule("Topic and PR base", model.git.topicBranchBase)}
 ${rule("Commit style", model.git.commitStyle)}
 ${rule("Merge flow", model.git.mergeFlow)}
-- Branch prefixes: ${model.git.branchPrefixes.map((item) => `\`${item.value}\``).join(", ") || "Unknown"}
-- Ticket references: ${model.git.ticketPatterns.map((item) => `\`${item.value}\``).join(", ") || "Unknown"}
+- Branch ticket rule: ${model.git.ticketConvention.branch.value} (${model.git.ticketConvention.branch.status})
+- Commit ticket rule: ${model.git.ticketConvention.commit.value} (${model.git.ticketConvention.commit.status})
+- Ticket references: ${model.git.ticketPatterns.map((item) => `\`${item.value}\``).join(", ") || "none observed"}
 - Release tags: ${model.git.release.tags.map((item) => `\`${item}\``).join(", ") || "None observed"}
 - Release branches: ${model.git.release.branches.map((item) => `\`${item}\``).join(", ") || "None observed"}
+- Contribution/workflow documents: ${inlinePaths(model.git.pullRequest.contributionGuides)}
+- Pull-request templates: ${inlinePaths(model.git.pullRequest.templatePaths)}
 
-${profile.gitStrategy === "accepted" ? "These conventions were confirmed during workflow configuration. Follow them unless the developer changes the profile." : "These are descriptive findings, not mandatory conventions. Ask the developer before using them as branch, commit, merge, or release rules."}
+## Observed branch conventions
+
+${conventions}
+
+## ${profile.gitStrategy === "accepted" ? "Accepted" : "Proposed"} exact policy
+
+- Create feature, fix, refactor, and chore topic branches only after plan approval, from \`${topicBase}\`. The pull request targets \`${topicBase}\` unless the developer explicitly overrides it.
+- JIRA feature/fix examples: \`${featureBranch}\`, \`${fixBranch}\`. GitHub issue work uses \`feat/issue-123-short-slug\` or \`fix/issue-123-short-slug\`.
+- Taskless chores use \`chore/short-slug\`. Refactors use \`refactor/<task-id>-short-slug\` when an ID exists.
+- JIRA commit examples: \`${featureCommit}\`, \`${fixCommit}\`. GitHub issue commits use \`feat: short description (#123)\` or \`fix: short description (#123)\`.
+- Feature or fix work without a task ID stops for an ID or an explicit one-task waiver. Validate every new commit before publication.
+- Release and hotfix work may branch from \`${releaseBase}\` only when repository release guidance or explicit developer direction supports it; never infer a release mutation from topic-branch rules.
+- If one PR template applies, preserve every heading, checklist, and required section. If several apply, require a choice. If none exists, use the standard body embedded in \`create-pr\`.
+- Never absorb unrelated working-tree changes, rewrite published history automatically, or publish without showing the exact branch/base/task/commit/template result.
+
+## Conflicting evidence
+
+${conflicts}
+
+${profile.gitStrategy === "accepted" ? "The displayed exact policy was accepted during workflow configuration and is authoritative until the developer changes it." : "This exact policy is a proposal, not authority. Confirm it before creating a branch or commit; keep any conflict visible during confirmation."}
 `;
 }
 

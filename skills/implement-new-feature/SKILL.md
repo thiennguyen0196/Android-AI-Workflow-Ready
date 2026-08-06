@@ -5,11 +5,11 @@ description: Implement a new Android feature using an adopted repository's exist
 
 # Implement New Feature
 
-1. Establish behavior, acceptance criteria, affected users, and explicit non-goals. Ask only when a missing decision materially changes the result.
-2. Read the closest `AGENTS.md`, `.android-ai/repository-model.json`, and only the linked architecture/build references relevant to the request.
-3. Ask `repo-explorer` to locate the relevant flow when discovery is broad. Ask `android-architect` for placement only when boundaries or lifecycle/state tradeoffs are non-trivial. Keep both read-only.
-4. Plan the smallest change that follows observed repository patterns. Obtain approval before adding dependencies, changing public contracts, or crossing module boundaries.
-5. Implement through the main agent. Preserve unrelated code and generated files.
-6. Add or update the smallest useful tests and documentation justified by changed behavior.
-7. Run `node scripts/verify-ai-change.mjs`; request unavailable device/emulator checks instead of claiming they ran.
-8. Ask `critic-reviewer` for a focused review when that repository agent is selected and the change is non-trivial. Report behavior, files, verification, and residual risk.
+1. Run `brainstorm-android-task`. Give the complete task packet and repository evidence to the read-only `android-planner`; display its decision-complete plan and wait for explicit developer approval without mutating the repository.
+2. Require a task ID unless the developer explicitly grants a one-task waiver. Record goal/non-goals, Android corner cases, affected modules/symbols, risks, TDD choice, and acceptance-criterion-to-test/manual-check mapping.
+3. After approval, the main agent creates the compliant branch from the resolved topic base without absorbing unrelated changes and copies the approved plan verbatim to `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md`.
+4. Give only that approved plan to `android-implementer`. It may change only named production or documentation files. Use `test-writer` for planned tests. When TDD was selected, preserve observed red-to-green evidence; otherwise add the smallest useful coverage.
+5. Stop on material plan drift. Display the exact delta, reason, impact, alternatives, and proposed plan edits; continue only after renewed approval and updating the tracked plan.
+6. Route lifecycle/state/module questions to `android-architect` only when warranted and public/persistence/serialization contracts to `api-compat-checker` only when warranted. Run production writes sequentially.
+7. The main agent inspects the complete diff, runs fresh targeted checks and `node scripts/verify-ai-change.mjs`, then uses `critic-reviewer` for non-trivial changes. Never trust an agent's success report as final evidence.
+8. Report files, behavior, criterion traceability, tests/manual checks, unavailable device or emulator coverage, and residual risks. Use `create-pr` only after an explicit publication request.

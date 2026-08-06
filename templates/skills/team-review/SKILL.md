@@ -16,15 +16,15 @@ Read `.android-ai/workflow.json`, relevant `AGENTS.md` files, the requirements o
 ## Procedure
 
 1. Create one review brief containing the change purpose, requirements, non-goals, affected paths, diff or git range, checks already run, and known gaps.
-2. Dispatch `critic-reviewer` with that brief. Require findings with severity, path and location, impact, evidence, remediation, and a clear readiness verdict.
-3. Dispatch `test-writer` with the same brief. Ask it to identify missing behavioral coverage and add only the smallest valuable tests in allowed test sources. It must report changed test paths and commands run.
-4. When selected and relevant, add `android-architect` for lifecycle, state ownership, module direction, or dependency-boundary changes, and `api-compat-checker` for public library, binary, source, serialization, or persistence contracts.
+2. Dispatch `critic-reviewer` with that brief. Require findings with severity, path and location, impact, evidence, remediation, acceptance-criterion traceability, and a clear readiness verdict.
+3. Inspect the diff and coverage first. Dispatch `test-writer` only for a confirmed valuable coverage gap or requested planned test; it may add only the smallest test in allowed sources and must report changed paths plus red/green evidence when TDD was selected.
+4. Dispatch `android-architect` only when the diff materially affects lifecycle, state ownership, navigation, module direction, or dependency boundaries. Dispatch `api-compat-checker` only for changed public library, binary, source, persistence, schema, or serialization contracts. Independent read-only reviews may run in parallel; all writes remain sequential.
 5. Reconcile duplicate or conflicting findings against repository evidence. Critical means security, data loss, crash, or broken core behavior; important means a likely regression, contract violation, or material test gap; minor means non-blocking improvement.
-6. Return test patches to the main agent for inspection and targeted verification before integration.
+6. Return any test patch to the main agent for diff inspection and fresh targeted verification before integration. A subagent success report is not completion evidence.
 
 ## Verification
 
-Confirm every critical and important finding is fixed, explicitly rejected with evidence, or reported as blocking. Re-review fixes at their changed scope.
+Confirm every critical and important finding is fixed, explicitly rejected with evidence, or reported as blocking. Re-review fixes at their changed scope. The main agent must freshly run targeted checks plus `node scripts/verify-ai-change.mjs` after integration.
 
 ## Approvals and stop conditions
 

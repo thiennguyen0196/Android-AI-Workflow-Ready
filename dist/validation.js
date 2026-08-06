@@ -112,10 +112,16 @@ function isRepositoryModel(value) {
         return false;
     if (!isRecord(value.navigation) || !findingArray(value.navigation.approach) || !Array.isArray(value.navigation.nodes) || !Array.isArray(value.navigation.edges))
         return false;
-    return isRecord(value.git) && typeof value.git.analyzedCommits === "number" && Array.isArray(value.git.remotes) && typeof value.git.hasGithubRemote === "boolean" && isRecord(value.git.release) && findingArray(value.stack) && findingArray(value.architecture) && findingArray(value.features) && findingArray(value.tests) && findingArray(value.quality) && ["not-run", "accepted"].includes(String(value.analysisStatus)) && Array.isArray(value.analysis);
+    if (!isRecord(value.git) || typeof value.git.analyzedCommits !== "number" || !Array.isArray(value.git.remotes) || typeof value.git.hasGithubRemote !== "boolean" || !isRecord(value.git.release))
+        return false;
+    if (!isFinding(value.git.topicBranchBase) || !Array.isArray(value.git.branchConventions) || !isRecord(value.git.ticketConvention) || !isFinding(value.git.ticketConvention.branch) || !isFinding(value.git.ticketConvention.commit))
+        return false;
+    if (!isRecord(value.git.pullRequest) || !stringArray(value.git.pullRequest.contributionGuides) || !stringArray(value.git.pullRequest.templatePaths) || !stringArray(value.git.pullRequest.conflicts))
+        return false;
+    return findingArray(value.stack) && findingArray(value.architecture) && findingArray(value.features) && findingArray(value.tests) && findingArray(value.quality) && ["not-run", "accepted"].includes(String(value.analysisStatus)) && Array.isArray(value.analysis);
 }
 function isAdoptionProfile(value) {
-    if (!isRecord(value) || value.schemaVersion !== 1 || !isRecord(value.projectManagement) || !["jira", "github-projects", "none"].includes(String(value.projectManagement.provider)))
+    if (!isRecord(value) || value.schemaVersion !== 2 || !isRecord(value.projectManagement) || !["jira", "github-projects", "none"].includes(String(value.projectManagement.provider)))
         return false;
     for (const field of ["boardUrl", "projectKey", "connector", "jiraTokenEnvironmentVariable"])
         if (value.projectManagement[field] !== null && typeof value.projectManagement[field] !== "string")
@@ -134,7 +140,10 @@ function isWorkflowConfig(value) {
     return Object.values(value.verification.moduleChecks).every(stringArray);
 }
 function findingArray(value) {
-    return Array.isArray(value) && value.every((item) => isRecord(item) && ["observed", "inferred", "recommended", "unknown"].includes(String(item.status)) && stringArray(item.evidenceIds) && (item.confidence === null || typeof item.confidence === "number") && (item.reasoning === null || typeof item.reasoning === "string"));
+    return Array.isArray(value) && value.every(isFinding);
+}
+function isFinding(value) {
+    return isRecord(value) && ["observed", "inferred", "recommended", "unknown"].includes(String(value.status)) && stringArray(value.evidenceIds) && (value.confidence === null || typeof value.confidence === "number") && (value.reasoning === null || typeof value.reasoning === "string");
 }
 function isRecord(value) {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);

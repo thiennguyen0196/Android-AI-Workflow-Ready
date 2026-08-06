@@ -6,6 +6,7 @@ import {
   type Evidence,
   type EvidenceStatus,
   type Finding,
+  type GitChangeKind,
   type ModuleInfo,
   type NavigationEdge,
   type NavigationNode,
@@ -134,7 +135,7 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
   const quality = detectQuality(files, addEvidence, finding);
   const ciFiles = sorted(paths.filter(isCiFile));
   const ciCommands = sorted(new Set(ciFiles.flatMap((path) => extractGradleCommands(files.get(path)?.content ?? ""))));
-  const gitInfo = detectGitRepository(root, addEvidence, finding);
+  const gitInfo = detectGitRepository(root, files, paths, addEvidence, finding);
   const existingAiFiles = sorted(paths.filter((path) => {
     if (managedFilePaths.has(path) || !/(^|\/)(?:AGENTS(?:\.override)?\.md|\.codex\/|\.agents\/skills\/|\.mcp\.json$|hooks\.json$)/.test(path)) return false;
     const record = previousManifest?.files[path];
@@ -158,7 +159,7 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
   const model: RepositoryModel = {
     schemaVersion: MODEL_SCHEMA_VERSION,
     packageVersion: PACKAGE_VERSION,
-    repository: { name: basename(root), inputDigest: sha256(`scanner-v2\n${config.exclusions.join("\n")}\n${digestInput}\n${gitDigestInput}`) },
+    repository: { name: basename(root), inputDigest: sha256(`scanner-v3\n${config.exclusions.join("\n")}\n${digestInput}\n${gitDigestInput}`) },
     evidence,
     gradle: {
       settingsFiles,
@@ -528,6 +529,8 @@ function detectQuality(
 
 function detectGitRepository(
   root: string,
+  files: Map<string, ScannedFile>,
+  paths: string[],
   addEvidence: (path: string, detector: string, excerpt?: string) => string,
   finding: <T>(status: EvidenceStatus, value: T | null, ids: string[], reasoning?: string | null, confidence?: number | null) => Finding<T>,
 ): RepositoryModel["git"] {
@@ -552,6 +555,11 @@ function detectGitRepository(
   const tagEvidence = tags.length ? [addEvidence("git:tags", "local-git-tags", tags.join("\n"))] : [];
   const remoteEvidence = remotes.length ? [addEvidence("git:remotes", "local-git-remotes", remotes.map((item) => `${item.name}:${item.host}`).join("\n"))] : [];
 
+  const contributionGuides = paths.filter(isContributionGuide).filter((path) => !/^AGENTS\.md$/i.test(path) || developerOwnedContent(files.get(path)?.content ?? "").trim().length > 0);
+  const templatePaths = paths.filter(isPullRequestTemplate);
+  const guideEvidence = new Map(contributionGuides.map((path) => [path, addEvidence(path, "git-workflow-guidance", developerOwnedContent(files.get(path)?.content ?? ""))]));
+  for (const path of templatePaths) addEvidence(path, "pull-request-template");
+
   const originHead = safeGit(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).trim().replace(/^origin\//, "");
   const localBranches = refs.filter((ref) => ref.startsWith("refs/heads/")).map((ref) => ref.slice("refs/heads/".length));
   const remoteBranches = refs.filter((ref) => ref.startsWith("refs/remotes/")).map((ref) => ref.split("/").slice(3).join("/"));
@@ -565,21 +573,80 @@ function detectGitRepository(
     ? finding("inferred", integration, refEvidence, "A conventional long-lived integration branch exists in local refs.", 0.7)
     : finding<string>("unknown", null, [], "No distinct integration branch was observed in local refs.");
 
+  const firstParentSubjects = new Map<string, string[]>();
+  const firstParentEvidence = new Map<string, string>();
+  for (const branch of [integration, likelyDefault].filter((value): value is string => Boolean(value))) {
+    if (firstParentSubjects.has(branch)) continue;
+    const ref = refs.includes(`refs/remotes/origin/${branch}`) ? `origin/${branch}` : branch;
+    const subjects = safeGit(root, ["log", ref, "-100", "--first-parent", "--format=%s"]).split(/\r?\n/).filter(Boolean);
+    if (!subjects.length) continue;
+    firstParentSubjects.set(branch, subjects);
+    firstParentEvidence.set(branch, addEvidence(`git:first-parent:${branch}`, "local-git-first-parent-100", subjects.join("\n")));
+  }
+
+  const guideBases = contributionGuides.flatMap((path) => extractDocumentedBases(path, developerOwnedContent(files.get(path)?.content ?? ""), guideEvidence.get(path) ?? ""));
+  const orderedGuideBases = guideBases.sort((a, b) => a.rank - b.rank || a.path.localeCompare(b.path));
+  const preferredGuideBase = orderedGuideBases[0];
+  const documentedConflicts = preferredGuideBase
+    ? orderedGuideBases.filter((item) => item.value !== preferredGuideBase.value).map((item) => `${item.path} names \`${item.value}\` while ${preferredGuideBase.path} names \`${preferredGuideBase.value}\` as the topic/PR base.`)
+    : [];
+
+  const mergedBranchesByBase = new Map<string, string[]>();
+  for (const [branch, subjects] of firstParentSubjects) mergedBranchesByBase.set(branch, subjects.flatMap(extractMergedBranch));
+  const baseScores = [...mergedBranchesByBase.entries()].map(([branch, merged]) => ({ branch, count: merged.filter(isTopicBranch).length })).sort((a, b) => b.count - a.count || a.branch.localeCompare(b.branch));
+  const historyBase = baseScores.find((item) => item.count > 0);
+  const topicBranchBase = preferredGuideBase
+    ? finding("observed", preferredGuideBase.value, [preferredGuideBase.evidenceId], `Repository guidance in ${preferredGuideBase.path} names the topic or pull-request base.${documentedConflicts.length ? ` Conflicting lower-precedence guidance: ${documentedConflicts.join(" ")}` : ""}`, 1)
+    : historyBase
+      ? finding("inferred", historyBase.branch, [firstParentEvidence.get(historyBase.branch) ?? ""].filter(Boolean), `${historyBase.count} merged topic branch${historyBase.count === 1 ? "" : "es"} appear on this branch's bounded first-parent history.`, Math.min(0.95, 0.7 + historyBase.count / 100))
+      : integration
+        ? finding("inferred", integration, refEvidence, "No documented topic base was found; the observed long-lived integration branch is the safest proposal.", 0.7)
+        : defaultBranch.value
+          ? finding("recommended", defaultBranch.value, defaultBranch.evidenceIds, "No separate integration flow was proven; use the default branch as the proposed topic base.", 0.6)
+          : finding<string>("unknown", null, [], "No topic-branch base evidence was available.");
+
   const prefixes = new Map<string, number>();
-  for (const branch of branches) {
+  const mergedBranches = [...mergedBranchesByBase.values()].flat();
+  for (const branch of [...branches, ...mergedBranches]) {
     const prefix = branch.match(/^([A-Za-z][\w-]*)\//)?.[1]?.toLowerCase();
     if (prefix) prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
   }
   const branchPrefixes = [...prefixes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
-    .map(([prefix, count]) => finding("observed", `${prefix}/`, refEvidence, `${count} local branch ref${count === 1 ? "" : "s"} use this prefix.`, 1));
+    .map(([prefix, count]) => finding("observed", `${prefix}/`, [...refEvidence, ...firstParentEvidence.values()], `${count} local ref or merged topic branch${count === 1 ? "" : "es"} use this prefix.`, 1));
 
-  const searchable = [...branches, ...commits.map((item) => item.subject)];
+  const conventionExamples = new Map<string, string[]>();
+  for (const branch of [...branches, ...mergedBranches]) {
+    const prefix = branch.match(/^([A-Za-z][\w-]*)\//)?.[1]?.toLowerCase();
+    if (!prefix) continue;
+    const examples = conventionExamples.get(prefix) ?? [];
+    if (!examples.includes(branch) && examples.length < 3) examples.push(branch);
+    conventionExamples.set(prefix, examples);
+  }
+  const branchConventions = [...prefixes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 12).map(([prefix]) => ({
+    kind: branchKind(prefix),
+    prefix: `${prefix}/`,
+    examples: conventionExamples.get(prefix) ?? [],
+    evidenceIds: sorted(new Set([...refEvidence, ...firstParentEvidence.values()])),
+  }));
+
+  const searchable = [...branches, ...mergedBranches, ...commits.map((item) => item.subject)];
   const ticketCounts = new Map<string, number>();
   for (const value of searchable) for (const match of value.matchAll(/\b([A-Z][A-Z0-9]+)-\d+\b/g)) if (match[1]) ticketCounts.set(match[1], (ticketCounts.get(match[1]) ?? 0) + 1);
   const ticketPatterns = [...ticketCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5)
     .map(([key, count]) => finding("observed", `${key}-<number>`, [...refEvidence, ...logEvidence], `${count} branch or commit reference${count === 1 ? "" : "s"} match this ticket key.`, 1));
   const issueReferences = searchable.filter((value) => /(?:^|\s)#\d+\b/.test(value)).length;
   if (issueReferences) ticketPatterns.push(finding("observed", "#<issue-number>", [...refEvidence, ...logEvidence], `${issueReferences} local reference${issueReferences === 1 ? "" : "s"} use GitHub issue notation.`, 1));
+
+  const branchTicketCount = [...branches, ...mergedBranches].filter((value) => /\b[A-Z][A-Z0-9]+-\d+\b|(?:^|[-/])issue-\d+\b/i.test(value)).length;
+  const commitTicketCount = commits.filter((item) => /\b[A-Z][A-Z0-9]+-\d+\b|\(#\d+\)/.test(item.subject)).length;
+  const ticketConvention = {
+    branch: branchTicketCount
+      ? finding("observed", "Feature/fix branch: <type>/<task-id>-<slug>", [...refEvidence, ...firstParentEvidence.values()], `${branchTicketCount} local or merged branch name${branchTicketCount === 1 ? "" : "s"} include a task identifier.`, 1)
+      : finding("recommended", "Feature/fix branch: <type>/<task-id>-<slug>", [], "No branch ticket convention was observed; require a task ID for feature and fix branches.", null),
+    commit: commitTicketCount
+      ? finding("observed", "Include the task ID in every feature/fix commit subject", logEvidence, `${commitTicketCount} analyzed commit subject${commitTicketCount === 1 ? "" : "s"} include a task identifier.`, 1)
+      : finding("recommended", "Include the task ID in every feature/fix commit subject", logEvidence, "No commit ticket convention was proven; use the provider-specific standard format.", null),
+  };
 
   const styleCommits = commits.filter((item) => item.parents.length <= 1);
   const conventional = styleCommits.filter((item) => /^(?:feat|fix|chore|docs|test|refactor|build|ci|perf|style|revert)(?:\([^)]+\))?!?:\s/i.test(item.subject)).length;
@@ -601,18 +668,79 @@ function detectGitRepository(
     ? finding("observed", releaseTags.every((tag) => tag.startsWith("v")) ? "v<major>.<minor>.<patch>" : "<major>.<minor>.<patch>", tagEvidence, `${releaseTags.length} semantic version tag${releaseTags.length === 1 ? "" : "s"} were observed locally.`, 1)
     : finding<string>("unknown", null, tagEvidence, "No semantic version release tags were observed locally.");
 
+  const defaultTemplates = templatePaths.filter((path) => /^(?:\.github\/|docs\/)?pull_request_template\.md$/i.test(path));
+  const templateConflicts = defaultTemplates.length > 1 ? [`Multiple default pull-request templates were found: ${defaultTemplates.join(", ")}.`] : [];
+
   return {
     analyzedCommits: commits.length,
     remotes,
     hasGithubRemote: remotes.some((remote) => remote.provider === "github"),
     defaultBranch,
     integrationBranch,
+    topicBranchBase,
     branchPrefixes,
+    branchConventions,
     ticketPatterns,
+    ticketConvention,
     commitStyle,
     mergeFlow,
+    pullRequest: { contributionGuides, templatePaths, conflicts: [...documentedConflicts, ...templateConflicts] },
     release: { tagPattern, tags: releaseTags, branches: releaseBranches },
   };
+}
+
+function isContributionGuide(path: string): boolean {
+  return /^(?:AGENTS\.md|CONTRIBUTING\.md|DEVELOPMENT\.md|\.github\/CONTRIBUTING\.md|docs\/(?:contributing|development|git-workflow)\.md)$/i.test(path);
+}
+
+function isPullRequestTemplate(path: string): boolean {
+  return /^(?:\.github\/|docs\/)?pull_request_template\.md$/i.test(path) || /^\.github\/pull_request_template\/[^/]+\.md$/i.test(path);
+}
+
+function developerOwnedContent(content: string): string {
+  return withoutManagedSection(content, "<!-- android-ai-workflow:start -->", "<!-- android-ai-workflow:end -->");
+}
+
+function extractDocumentedBases(path: string, content: string, evidenceId: string): Array<{ path: string; value: string; evidenceId: string; rank: number }> {
+  const rank = /^AGENTS\.md$/i.test(path) ? 0 : 1;
+  const values = new Set<string>();
+  for (const line of content.split(/\r?\n/)) {
+    if (/\b(?:release|hotfix)\b/i.test(line)) continue;
+    for (const pattern of [
+      /(?:branch|branches|branching)\s+(?:off|from)\s+[`'"*]*([A-Za-z][\w./-]*)/gi,
+      /(?:pull requests?|prs?)\s+(?:target|targeting|into|to)\s+[`'"*]*([A-Za-z][\w./-]*)/gi,
+      /(?:topic|feature)\s+branch\s+base\s*(?:is|:|=)\s*[`'"*]*([A-Za-z][\w./-]*)/gi,
+    ]) {
+      for (const match of line.matchAll(pattern)) {
+        const value = match[1]?.replace(/^origin\//, "").replace(/[).,;:]+$/, "");
+        if (value && !value.includes("/") && !["where", "which", "the", "a"].includes(value.toLowerCase())) values.add(value);
+      }
+    }
+    if (/\b(?:topic|feature)\s+branch\b/i.test(line)) {
+      const usual = line.match(/\b(?:usually|typically)\s+[`'"*]*([A-Za-z][\w.-]*)/i)?.[1]?.replace(/[).,;:]+$/, "");
+      if (usual) values.add(usual);
+    }
+  }
+  return [...values].map((value) => ({ path, value, evidenceId, rank }));
+}
+
+function extractMergedBranch(subject: string): string[] {
+  const match = subject.match(/^Merge pull request #\d+ from \S+?\/(.+)$/i);
+  return match?.[1] ? [match[1]] : [];
+}
+
+function isTopicBranch(branch: string): boolean {
+  return /^(?:feat|feature|fix|bugfix|refactor|chore|task)\//i.test(branch);
+}
+
+function branchKind(prefix: string): GitChangeKind {
+  if (/^(?:feat|feature)$/.test(prefix)) return "feature";
+  if (/^(?:fix|bugfix)$/.test(prefix)) return "fix";
+  if (prefix === "refactor") return "refactor";
+  if (/^(?:chore|task)$/.test(prefix)) return "chore";
+  if (prefix === "release") return "release";
+  if (prefix === "hotfix") return "hotfix";
+  return "other";
 }
 
 function safeGit(root: string, args: string[]): string {

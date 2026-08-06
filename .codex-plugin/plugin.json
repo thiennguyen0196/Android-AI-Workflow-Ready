@@ -1,6 +1,6 @@
 {
   "name": "android-ai-workflow",
-  "version": "0.2.0",
+  "version": "0.3.0+codex.20260806221809",
   "description": "Adopt existing Android repositories into a safe, evidence-based Codex workflow.",
   "author": {
     "name": "thiennguyen0196",
@@ -20,7 +20,7 @@
   "interface": {
     "displayName": "Android AI Workflow",
     "shortDescription": "Evidence-based Codex setup for Android repositories",
-    "longDescription": "Scan an existing Android repository, generate repository-specific Codex guidance, and configure selected skills, agents, project-management connectors, hooks, and evidence-backed Git strategy.",
+    "longDescription": "Adopt an Android repository with evidence-backed guidance, approval-gated planning, pinned planner/implementer/review agents, project-management connectors, hooks, Git strategy, and PR-template-aware delivery.",
     "developerName": "thiennguyen0196",
     "category": "Developer Tools",
     "capabilities": [
@@ -31,8 +31,8 @@
     "websiteURL": "https://github.com/thiennguyen0196/Android-AI-Workflow-Ready",
     "defaultPrompt": [
       "Scan and prepare this Android repository for Codex.",
-      "Implement this Android feature using repository patterns.",
-      "Find and fix the root cause of this Android bug."
+      "Analyze this Android task and prepare an approval-ready plan.",
+      "Implement this approved Android plan using repository patterns."
     ]
   }
 }

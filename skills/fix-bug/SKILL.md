@@ -5,10 +5,11 @@ description: Diagnose and fix an Android defect at its root cause using reposito
 
 # Fix Bug
 
-1. Reproduce the failure or establish concrete logs, tests, state transitions, or code-path evidence.
-2. Read repository guidance and trace every caller of the shared function or state path before editing. Use `repo-explorer` for broad causal tracing.
-3. State the root cause and distinguish it from the reported symptom. Prefer one fix at the shared causal boundary over guards in sibling callers.
-4. Add a failing regression check when practical; do not force a test where the repository has no suitable boundary.
-5. Apply the smallest architecture-consistent fix without unrelated cleanup or dependency changes.
-6. Run the regression check and `node scripts/verify-ai-change.mjs`.
-7. Use `critic-reviewer` for lifecycle, concurrency, security, or high-impact fixes when that repository agent is selected. Report root cause, fix, verification, and remaining uncertainty.
+1. Run `brainstorm-android-task`. Include reproduction, logs, stack traces, state transitions, ticket comments, related changes, and recent relevant history. Ask the read-only `android-planner` for a causal, decision-complete plan and wait for explicit approval without mutation.
+2. Require a task ID unless the developer grants a one-task waiver. The plan records symptom versus root-cause hypothesis, applicable Android corner cases, affected symbols, TDD choice, regression strategy, risks, and acceptance-criterion traceability.
+3. After approval, the main agent creates the compliant branch from the resolved topic base and copies the plan verbatim to `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md`, preserving unrelated worktree changes.
+4. Give only the approved production steps to `android-implementer` and planned test work to `test-writer`. Preserve reproduction and regression evidence when practical. If TDD was selected, require observed red-to-green evidence; do not delete and restart a valid non-TDD fix.
+5. Stop on material drift or evidence that contradicts the root cause. Display the plan delta and obtain renewed approval before updating the tracked plan and continuing.
+6. Use architecture, API, or test specialists only when the diff warrants them. Keep production writes sequential.
+7. The main agent inspects the complete diff and freshly runs the reproduction/regression check, affected checks, and `node scripts/verify-ai-change.mjs`; then request focused Sol review for non-trivial risk.
+8. Report symptom, proven root cause, fix boundary, criterion traceability, regression evidence, unavailable runtime checks, and remaining uncertainty.

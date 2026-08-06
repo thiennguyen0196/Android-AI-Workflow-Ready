@@ -1,0 +1,4 @@
+interface:
+  display_name: "Brainstorm Android Task"
+  short_description: "Refine Android work before implementation"
+  default_prompt: "Use $brainstorm-android-task to inspect this Android task and prepare an approval-ready plan."

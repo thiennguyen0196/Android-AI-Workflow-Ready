@@ -30,7 +30,7 @@ Do not rely on the CLI questionnaire: tool-launched commands may not have a TTY.
 
 Ask the developer to choose skills, including `none`. Mark recommendations, but never pre-approve them:
 
-- Development: `fix-bug-flow`, `new-feature-flow`, `refactor-flow`.
+- Planning and development: `brainstorm-android-task`, `fix-bug-flow`, `new-feature-flow`, `refactor-flow`.
 - Review and delivery: `team-review`, `create-pr`.
 - JIRA tasks: `create-jira`, `solve-jira`.
 - GitHub tasks: `create-github-task`, `solve-github-task`.
@@ -38,15 +38,16 @@ Ask the developer to choose skills, including `none`. Mark recommendations, but 
 
 Explain and normalize required bundles before the next question:
 
-- `solve-jira` or `solve-github-task` includes all three development flows. If the developer declines that bundle, remove the solver rather than silently weakening it.
+- Every selected development flow includes `brainstorm-android-task`, `android-planner`, and `android-implementer`. Keep those dependencies visibly locked; if the developer declines them, remove the development flow.
+- `solve-jira` or `solve-github-task` includes brainstorming and all three development flows. If the developer declines that bundle, remove the solver rather than silently weakening it.
 - `team-review` includes `critic-reviewer` and `test-writer`. If the developer declines either agent, remove `team-review`.
 - Offer `create-pr` and GitHub task skills only when a GitHub remote was observed.
 - Offer `release` only when local release-tag or release-branch evidence was observed.
 - Do not combine JIRA and GitHub task skills. Ask the developer to choose one provider and remove the other provider's task skills.
 
-After required agents are known, ask the developer to choose any remaining agents, including `none`: `repo-explorer`, `critic-reviewer`, `test-writer`, `android-architect`, and `api-compat-checker`. Recommend `android-architect` for multi-module or architecture-heavy repositories and `api-compat-checker` for library modules. Required agents remain visibly locked to their selected skill rather than being presented as optional.
+After required agents are known, ask the developer to choose any remaining agents, including `none`: `repo-explorer`, `critic-reviewer`, `test-writer`, `android-architect`, and `api-compat-checker`. Explain that planning and review agents use pinned Sol reasoning profiles while implementation and test writes use pinned Terra profiles. Recommend `android-architect` for multi-module or architecture-heavy repositories and `api-compat-checker` for library modules. Required `android-planner` and `android-implementer` remain visibly locked rather than optional.
 
-Ask whether detected git conventions should use `accept` or `facts-only`. Describe low-confidence findings as proposals only.
+Ask whether the exact displayed Git policy should use `accept` or `facts-only`. Show the proposed topic base, branch patterns, task-ID placement, commit format, PR base, release/hotfix exceptions, template paths, evidence precedence, and every conflict. In `facts-only`, require later confirmation before creating a branch or commit; in `accept`, make the displayed policy authoritative.
 
 ## Collect project-management details conditionally
 
@@ -76,6 +77,8 @@ Build a final dry-run command from the answers. Pass every decision explicitly:
 Use `init --target codex` for adoption or `update --configure` for reconfiguration. Let CLI validation reject any remaining incompatible combination; correct it with the developer instead of silently substituting defaults.
 
 Present the developer-selected profile, derived dependencies, evidence and git proposal, conflicts, external connector setup, and exact repository diff. The developer's questionnaire answers are not approval to write.
+
+During an ordinary update, schema-1 profiles that selected a development flow migrate in the preview to schema 2 by adding `brainstorm-android-task`, `android-planner`, and `android-implementer`. Surface those additions before applying; never silently omit required dependencies.
 
 ## Apply and validate
 

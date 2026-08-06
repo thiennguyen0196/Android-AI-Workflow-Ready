@@ -1,5 +1,6 @@
 export const SKILL_NAMES = [
     "android-cli",
+    "brainstorm-android-task",
     "create-jira",
     "create-github-task",
     "create-pr",
@@ -12,10 +13,11 @@ export const SKILL_NAMES = [
     "team-review",
     "todo-scan",
 ];
-export const AGENT_NAMES = ["repo-explorer", "critic-reviewer", "test-writer", "android-architect", "api-compat-checker"];
-export const CORE_SKILLS = ["fix-bug-flow", "new-feature-flow", "refactor-flow", "team-review"];
-export const CORE_AGENTS = ["repo-explorer", "critic-reviewer", "test-writer"];
+export const AGENT_NAMES = ["repo-explorer", "critic-reviewer", "test-writer", "android-architect", "api-compat-checker", "android-planner", "android-implementer"];
+export const CORE_SKILLS = ["brainstorm-android-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "team-review"];
+export const CORE_AGENTS = ["android-implementer", "android-planner", "repo-explorer", "critic-reviewer", "test-writer"];
 const DEVELOPMENT_FLOW_SKILLS = ["fix-bug-flow", "new-feature-flow", "refactor-flow"];
+const DEVELOPMENT_AGENTS = ["android-planner", "android-implementer"];
 export function defaultProfile(model) {
     return profileFor(model, {
         provider: "none",
@@ -36,7 +38,7 @@ export function profileFor(model, value) {
     if (value.skills.some((name) => ["create-pr", "create-github-task", "solve-github-task"].includes(name)))
         connectors.add("github@openai-curated");
     return {
-        schemaVersion: 1,
+        schemaVersion: 2,
         projectManagement: {
             provider: value.provider,
             boardUrl: clean(value.boardUrl),
@@ -56,12 +58,18 @@ export function normalizeProfile(value, model) {
         return fallback;
     const pm = isRecord(value.projectManagement) ? value.projectManagement : {};
     const provider = isProvider(pm.provider) ? pm.provider : fallback.projectManagement.provider;
+    const skills = validNames(value.selectedSkills, SKILL_NAMES, fallback.selectedSkills);
+    const agents = validNames(value.selectedAgents, AGENT_NAMES, fallback.selectedAgents);
+    if (value.schemaVersion === 1 && DEVELOPMENT_FLOW_SKILLS.some((name) => skills.includes(name))) {
+        skills.push("brainstorm-android-task");
+        agents.push(...DEVELOPMENT_AGENTS);
+    }
     return profileFor(model, {
         provider,
         boardUrl: stringOrNull(pm.boardUrl),
         projectKey: stringOrNull(pm.projectKey),
-        skills: validNames(value.selectedSkills, SKILL_NAMES, fallback.selectedSkills),
-        agents: validNames(value.selectedAgents, AGENT_NAMES, fallback.selectedAgents),
+        skills,
+        agents,
         gitStrategy: value.gitStrategy === "accepted" ? "accepted" : "facts-only",
         jiraTokenEnvironmentVariable: stringOrNull(pm.jiraTokenEnvironmentVariable),
     });
@@ -97,6 +105,15 @@ export function validateProfile(profile, model) {
         const missing = DEVELOPMENT_FLOW_SKILLS.filter((name) => !skills.has(name));
         if (missing.length)
             errors.push(`${solver} requires repository-local development flows: ${missing.join(", ")}.`);
+    }
+    if (skills.has("brainstorm-android-task") && !agents.has("android-planner"))
+        errors.push("brainstorm-android-task requires the android-planner agent.");
+    for (const flow of DEVELOPMENT_FLOW_SKILLS.filter((name) => skills.has(name))) {
+        if (!skills.has("brainstorm-android-task"))
+            errors.push(`${flow} requires the brainstorm-android-task skill.`);
+        for (const agent of DEVELOPMENT_AGENTS)
+            if (!agents.has(agent))
+                errors.push(`${flow} requires the ${agent} agent.`);
     }
     if (profile.projectManagement.jiraTokenEnvironmentVariable && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(profile.projectManagement.jiraTokenEnvironmentVariable))
         errors.push("JIRA token environment-variable name is invalid.");
