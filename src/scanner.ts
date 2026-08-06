@@ -52,7 +52,8 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
   const warnings: string[] = [];
   const previousManifest = readJson<OwnershipManifest>(resolve(root, ".android-ai/manifest.json"));
   const managedPaths = new Set(Object.keys(previousManifest?.files ?? {}));
-  const discoveredPaths = listFiles(root).filter((path) => !isExcluded(path, config.exclusions) && !managedPaths.has(path) && path !== ".android-ai/manifest.json");
+  const managedFilePaths = new Set(Object.entries(previousManifest?.files ?? {}).filter(([, record]) => record.kind === "file").map(([path]) => path));
+  const discoveredPaths = listFiles(root).filter((path) => !isExcluded(path, config.exclusions) && !managedFilePaths.has(path) && path !== ".android-ai/manifest.json");
   const files = new Map<string, ScannedFile>();
   const modeledPaths: string[] = [];
 
@@ -86,7 +87,11 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
 
   const settingsFiles = sorted(paths.filter((path) => /(^|\/)settings\.gradle(?:\.kts)?$/.test(path)));
   const buildFiles = sorted(paths.filter((path) => /(^|\/)build\.gradle(?:\.kts)?$/.test(path)));
-  const androidEvidence = [...files.values()].filter((file) => /com\.android\.(?:application|library|dynamic-feature)|libs\.plugins\.android\.(?:application|library)/.test(file.content));
+  const pluginAliases = detectPluginAliases(files);
+  const androidEvidence = [...files.values()].filter((file) => {
+    if (/com\.android\.(?:application|library|dynamic-feature)|libs\.plugins\.[\w.]*android[\w.]*(?:application|library|dynamic.feature)/i.test(file.content)) return true;
+    return [...file.content.matchAll(/alias\s*\(\s*libs\.plugins\.([\w.]+)/g)].some((match) => isAndroidPlugin(resolvePlugin(pluginAliases, match[1] ?? "")));
+  });
   if (!settingsFiles.length || !buildFiles.length || !androidEvidence.length) {
     throw new UnsupportedRepositoryError("Target must be a Git repository containing an Android Gradle build.");
   }
@@ -110,8 +115,8 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
     reasoning,
   });
 
-  const moduleNames = detectModuleNames(settingsFiles, files, buildFiles);
-  const modules = moduleNames.map((name) => detectModule(name, files, paths, addEvidence));
+  const moduleNames = detectModuleNames(settingsFiles, files, buildFiles).filter((name) => !/^:(?:build-logic|buildSrc)(?::|$)/.test(name));
+  const modules = moduleNames.map((name) => detectModule(name, moduleNames, pluginAliases, files, paths, addEvidence));
   const versionCatalogs = sorted(paths.filter((path) => /(^|\/)gradle\/.*\.versions\.toml$/.test(path)));
   const propertiesFiles = sorted(paths.filter((path) => /(^|\/)gradle\.properties$/.test(path)));
   const conventionPlugins = sorted(paths.filter((path) => /(^|\/)(?:build-logic|buildSrc)\//.test(path)));
@@ -129,12 +134,22 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
   const quality = detectQuality(files, addEvidence, finding);
   const ciFiles = sorted(paths.filter(isCiFile));
   const ciCommands = sorted(new Set(ciFiles.flatMap((path) => extractGradleCommands(files.get(path)?.content ?? ""))));
-  const existingAiFiles = sorted(paths.filter((path) => !managedPaths.has(path) && /(^|\/)(?:AGENTS(?:\.override)?\.md|\.codex\/|\.agents\/skills\/|\.mcp\.json$|hooks\.json$)/.test(path)));
+  const gitInfo = detectGitRepository(root, addEvidence, finding);
+  const existingAiFiles = sorted(paths.filter((path) => {
+    if (managedFilePaths.has(path) || !/(^|\/)(?:AGENTS(?:\.override)?\.md|\.codex\/|\.agents\/skills\/|\.mcp\.json$|hooks\.json$)/.test(path)) return false;
+    const record = previousManifest?.files[path];
+    if (!record) return true;
+    const content = files.get(path)?.content ?? "";
+    if (record.kind === "agents-section") return withoutManagedSection(content, "<!-- android-ai-workflow:start -->", "<!-- android-ai-workflow:end -->").trim().length > 0;
+    if (record.kind === "config-section") return withoutManagedSection(content, "# android-ai-workflow:config:start", "# android-ai-workflow:config:end").trim().length > 0;
+    return false;
+  }));
   const digestInput = [...files.values()]
-    .filter((file) => !managedPaths.has(file.path) && !/(^|\/)(?:AGENTS(?:\.override)?\.md|\.android-ai\/|\.codex\/agents\/)/.test(file.path))
+    .filter((file) => !managedPaths.has(file.path) && !/(^|\/)(?:AGENTS(?:\.override)?\.md|\.android-ai\/|\.codex\/|\.agents\/)/.test(file.path))
     .map((file) => `${file.path}\u0000${file.hash}`)
     .sort()
     .join("\n");
+  const gitDigestInput = JSON.stringify(gitInfo);
 
   for (const file of androidEvidence) addEvidence(file.path, "android-gradle-plugin", "com.android");
   settingsFiles.forEach((path) => addEvidence(path, "gradle-settings"));
@@ -143,7 +158,7 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
   const model: RepositoryModel = {
     schemaVersion: MODEL_SCHEMA_VERSION,
     packageVersion: PACKAGE_VERSION,
-    repository: { name: basename(root), inputDigest: sha256(`scanner-v1\n${config.exclusions.join("\n")}\n${digestInput}`) },
+    repository: { name: basename(root), inputDigest: sha256(`scanner-v2\n${config.exclusions.join("\n")}\n${digestInput}\n${gitDigestInput}`) },
     evidence,
     gradle: {
       settingsFiles,
@@ -162,6 +177,7 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
     tests,
     quality,
     ci: { files: ciFiles, gradleCommands: ciCommands },
+    git: gitInfo,
     existingAiFiles,
     excludedPaths: [...BUILT_IN_EXCLUSIONS, ...config.exclusions].sort(),
     warnings: sorted(new Set(warnings)),
@@ -174,6 +190,13 @@ export function scanRepository(root: string, config: WorkflowConfig): Repository
 function listFiles(root: string): string[] {
   const output = git(root, ["ls-files", "-co", "--exclude-standard", "-z"]);
   return sorted(new Set(output.split("\0").filter(Boolean).map(normalizePath)));
+}
+
+function withoutManagedSection(content: string, startMarker: string, endMarker: string): string {
+  const start = content.indexOf(startMarker);
+  const end = content.indexOf(endMarker);
+  if (start < 0 || end < start) return content;
+  return `${content.slice(0, start)}${content.slice(end + endMarker.length)}`;
 }
 
 function isExcluded(path: string, configured: string[]): boolean {
@@ -190,32 +213,52 @@ function isTextCandidate(path: string): boolean {
 function detectModuleNames(settingsPaths: string[], files: Map<string, ScannedFile>, buildPaths: string[]): string[] {
   const names = new Set<string>();
   for (const path of settingsPaths) {
+    const base = dirname(path);
+    const prefix = base === "." ? "" : `:${base.split("/").join(":")}`;
     const content = files.get(path)?.content ?? "";
     for (const match of content.matchAll(/\binclude\s*\(([^)]*)\)|\binclude\s+([^\n]+)/g)) {
       const args = match[1] ?? match[2] ?? "";
-      for (const quoted of args.matchAll(/["'](:[^"']+)["']/g)) names.add(quoted[1] ?? "");
+      for (const quoted of args.matchAll(/["'](:[^"']+)["']/g)) names.add(`${prefix}${quoted[1] ?? ""}`);
     }
   }
-  for (const path of buildPaths) {
-    const dir = dirname(path);
-    if (dir !== ".") names.add(`:${dir.split("/").join(":")}`);
+  if (!names.size) {
+    for (const path of buildPaths) {
+      const dir = dirname(path);
+      if (dir !== ".") names.add(`:${dir.split("/").join(":")}`);
+    }
   }
   return sorted([...names].filter(Boolean));
 }
 
-function detectModule(name: string, files: Map<string, ScannedFile>, paths: string[], addEvidence: (path: string, detector: string, excerpt?: string) => string): ModuleInfo {
+function detectModule(
+  name: string,
+  moduleNames: string[],
+  pluginAliases: Map<string, string>,
+  files: Map<string, ScannedFile>,
+  paths: string[],
+  addEvidence: (path: string, detector: string, excerpt?: string) => string,
+): ModuleInfo {
   const modulePath = name.slice(1).split(":").join("/");
   const buildPath = [`${modulePath}/build.gradle.kts`, `${modulePath}/build.gradle`].find((path) => files.has(path));
   const content = buildPath ? files.get(buildPath)?.content ?? "" : "";
   let type: ModuleInfo["type"] = "unknown";
-  if (/com\.android\.application|libs\.plugins\.android\.application/.test(content)) type = "application";
-  else if (/com\.android\.library|libs\.plugins\.android\.library/.test(content)) type = "library";
-  else if (/com\.android\.dynamic-feature/.test(content)) type = "dynamic-feature";
+  const appliedPlugins = [
+    ...[...content.matchAll(/(?:id\s*\(?\s*|apply\s+plugin:\s*)["']([^"']+)["']/g)].map((match) => resolvePlugin(pluginAliases, match[1] ?? "")),
+    ...[...content.matchAll(/alias\s*\(\s*libs\.plugins\.([\w.]+)/g)].map((match) => resolvePlugin(pluginAliases, match[1] ?? "")),
+  ];
+  if (appliedPlugins.some((id) => /(?:dynamic[-.]feature|com\.android\.dynamic-feature)/i.test(id))) type = "dynamic-feature";
+  else if (appliedPlugins.some((id) => /(?:^|\.)android\.application(?:\.|$)/i.test(id) || id === "com.android.application")) type = "application";
+  else if (appliedPlugins.some((id) => /(?:^|\.)android\.library(?:\.|$)/i.test(id) || id === "com.android.library")) type = "library";
   const namespace = content.match(/\bnamespace\s*(?:=\s*)?["']([^"']+)["']/)?.[1] ?? null;
   const dependencies = new Set<string>();
   for (const match of content.matchAll(/project\s*\(\s*(?:path\s*=\s*)?["'](:[^"']+)["']\s*\)|project\s*\(\s*["'](:[^"']+)["']/g)) {
     const dependency = match[1] ?? match[2];
     if (dependency) dependencies.add(dependency);
+  }
+  const accessors = new Map(moduleNames.map((moduleName) => [moduleAccessor(moduleName), moduleName]));
+  for (const match of content.matchAll(/\bprojects\.([A-Za-z_][\w.]*)/g)) {
+    const dependency = match[1] ? accessors.get(match[1]) : null;
+    if (dependency && dependency !== name) dependencies.add(dependency);
   }
   const moduleFiles = paths.filter((path) => path.startsWith(`${modulePath}/`));
   const languages = [moduleFiles.some((path) => path.endsWith(".kt")) ? "Kotlin" : "", moduleFiles.some((path) => path.endsWith(".java")) ? "Java" : ""].filter(Boolean);
@@ -231,6 +274,49 @@ function detectModule(name: string, files: Map<string, ScannedFile>, paths: stri
     ui: sorted(ui),
     evidenceIds: buildPath ? [addEvidence(buildPath, "android-module", name)] : [],
   };
+}
+
+function detectPluginAliases(files: Map<string, ScannedFile>): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const file of files.values()) {
+    if (!/(^|\/)gradle\/.*\.versions\.toml$/.test(file.path)) continue;
+    const plugins = namedTomlSection(file.content, "plugins");
+    for (const line of plugins.split(/\r?\n/)) {
+      const match = line.match(/^\s*([A-Za-z0-9_.-]+)\s*=\s*(?:\{[^}]*\bid\s*=\s*["']([^"']+)["']|["']([^"']+)["'])/);
+      const alias = match?.[1];
+      const id = match?.[2] ?? match?.[3];
+      if (alias && id) aliases.set(alias.replace(/[-_]/g, "."), id);
+    }
+  }
+  for (const file of files.values()) {
+    if (!/(^|\/)(?:build-logic|buildSrc)\/.*\.gradle\.kts$/.test(file.path)) continue;
+    for (const match of file.content.matchAll(/\bid\s*=\s*["']([^"']+)["'][\s\S]{0,800}?\bimplementationClass\s*=\s*["']([^"']+)["']/g)) {
+      const id = match[1];
+      const className = match[2]?.split(".").at(-1);
+      const implementation = className ? [...files.values()].find((candidate) => /(^|\/)(?:build-logic|buildSrc)\//.test(candidate.path) && new RegExp(`\\bclass\\s+${escapeRegex(className)}\\b`).test(candidate.content)) : null;
+      const androidId = implementation?.content.match(/com\.android\.(application|library|dynamic-feature)/)?.[0];
+      if (id && androidId) aliases.set(id, androidId);
+    }
+  }
+  return aliases;
+}
+
+function namedTomlSection(content: string, name: string): string {
+  const match = content.match(new RegExp(`(?:^|\\n)\\[${name}\\]\\s*\\n([\\s\\S]*?)(?=\\n\\[[^\\]]+\\]|$)`));
+  return match?.[1] ?? "";
+}
+
+function isAndroidPlugin(id: string): boolean {
+  return /com\.android\.(?:application|library|dynamic-feature)|(?:^|\.)android\.(?:application|library|dynamic[.-]feature)$/i.test(id);
+}
+
+function resolvePlugin(aliases: Map<string, string>, value: string): string {
+  const first = aliases.get(value) ?? value;
+  return aliases.get(first) ?? first;
+}
+
+function moduleAccessor(name: string): string {
+  return name.slice(1).split(":").map((segment) => segment.replace(/-([a-z0-9])/g, (_, value: string) => value.toUpperCase())).join(".");
 }
 
 function detectStack(
@@ -438,6 +524,110 @@ function detectQuality(
   }
   if (!results.length) results.push(finding<string>("unknown", null, [], "No supported static-analysis configuration was observed."));
   return results;
+}
+
+function detectGitRepository(
+  root: string,
+  addEvidence: (path: string, detector: string, excerpt?: string) => string,
+  finding: <T>(status: EvidenceStatus, value: T | null, ids: string[], reasoning?: string | null, confidence?: number | null) => Finding<T>,
+): RepositoryModel["git"] {
+  const refs = safeGit(root, ["for-each-ref", "--count=200", "--format=%(refname)", "refs/heads", "refs/remotes"]).split(/\r?\n/).filter(Boolean);
+  const tags = safeGit(root, ["tag", "--sort=-creatordate"]).split(/\r?\n/).filter(Boolean).slice(0, 200);
+  const remotes = dedupeBy(
+    safeGit(root, ["remote", "-v"]).split(/\r?\n/).slice(0, 200).flatMap((line) => {
+      const match = line.match(/^(\S+)\s+(\S+)\s+\((?:fetch|push)\)$/);
+      if (!match?.[1] || !match[2]) return [];
+      const host = remoteHost(match[2]);
+      return [{ name: match[1], host, provider: host === "github.com" || host.endsWith(".github.com") ? "github" as const : host ? "other" as const : "unknown" as const }];
+    }),
+    (remote) => `${remote.name}:${remote.host}:${remote.provider}`,
+  );
+  const rawLog = safeGit(root, ["log", "-200", "--format=%s%x1f%P%x1e"]);
+  const commits = rawLog.split("\x1e").map((record) => record.trim()).filter(Boolean).map((record) => {
+    const [subject = "", parents = ""] = record.split("\x1f");
+    return { subject: subject.trim(), parents: parents.trim().split(/\s+/).filter(Boolean) };
+  });
+  const refEvidence = refs.length ? [addEvidence("git:refs", "local-git-refs", refs.join("\n"))] : [];
+  const logEvidence = commits.length ? [addEvidence("git:log", "local-git-log-200", commits.map((item) => item.subject).join("\n"))] : [];
+  const tagEvidence = tags.length ? [addEvidence("git:tags", "local-git-tags", tags.join("\n"))] : [];
+  const remoteEvidence = remotes.length ? [addEvidence("git:remotes", "local-git-remotes", remotes.map((item) => `${item.name}:${item.host}`).join("\n"))] : [];
+
+  const originHead = safeGit(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).trim().replace(/^origin\//, "");
+  const localBranches = refs.filter((ref) => ref.startsWith("refs/heads/")).map((ref) => ref.slice("refs/heads/".length));
+  const remoteBranches = refs.filter((ref) => ref.startsWith("refs/remotes/")).map((ref) => ref.split("/").slice(3).join("/"));
+  const branches = sorted(new Set([...localBranches, ...remoteBranches].filter((branch) => branch && branch !== "HEAD")));
+  const likelyDefault = originHead || ["main", "master"].find((name) => branches.includes(name)) || safeGit(root, ["branch", "--show-current"]).trim();
+  const defaultBranch = likelyDefault
+    ? finding(originHead ? "observed" : "inferred", likelyDefault, originHead ? remoteEvidence : refEvidence, originHead ? "origin/HEAD identifies the default branch." : "No origin/HEAD was available; the branch is inferred from local refs.", originHead ? 1 : 0.65)
+    : finding<string>("unknown", null, [], "No local default-branch evidence was available.");
+  const integration = ["develop", "development", "dev", "next"].find((name) => branches.includes(name) && name !== likelyDefault);
+  const integrationBranch = integration
+    ? finding("inferred", integration, refEvidence, "A conventional long-lived integration branch exists in local refs.", 0.7)
+    : finding<string>("unknown", null, [], "No distinct integration branch was observed in local refs.");
+
+  const prefixes = new Map<string, number>();
+  for (const branch of branches) {
+    const prefix = branch.match(/^([A-Za-z][\w-]*)\//)?.[1]?.toLowerCase();
+    if (prefix) prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
+  }
+  const branchPrefixes = [...prefixes.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8)
+    .map(([prefix, count]) => finding("observed", `${prefix}/`, refEvidence, `${count} local branch ref${count === 1 ? "" : "s"} use this prefix.`, 1));
+
+  const searchable = [...branches, ...commits.map((item) => item.subject)];
+  const ticketCounts = new Map<string, number>();
+  for (const value of searchable) for (const match of value.matchAll(/\b([A-Z][A-Z0-9]+)-\d+\b/g)) if (match[1]) ticketCounts.set(match[1], (ticketCounts.get(match[1]) ?? 0) + 1);
+  const ticketPatterns = [...ticketCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5)
+    .map(([key, count]) => finding("observed", `${key}-<number>`, [...refEvidence, ...logEvidence], `${count} branch or commit reference${count === 1 ? "" : "s"} match this ticket key.`, 1));
+  const issueReferences = searchable.filter((value) => /(?:^|\s)#\d+\b/.test(value)).length;
+  if (issueReferences) ticketPatterns.push(finding("observed", "#<issue-number>", [...refEvidence, ...logEvidence], `${issueReferences} local reference${issueReferences === 1 ? "" : "s"} use GitHub issue notation.`, 1));
+
+  const styleCommits = commits.filter((item) => item.parents.length <= 1);
+  const conventional = styleCommits.filter((item) => /^(?:feat|fix|chore|docs|test|refactor|build|ci|perf|style|revert)(?:\([^)]+\))?!?:\s/i.test(item.subject)).length;
+  const conventionalRatio = styleCommits.length ? conventional / styleCommits.length : 0;
+  const commitStyle = conventional >= 3 && conventionalRatio >= 0.4
+    ? finding("inferred", "Conventional Commits", logEvidence, `${conventional} of ${styleCommits.length} analyzed non-merge commit subjects match Conventional Commits.`, Number(conventionalRatio.toFixed(2)))
+    : finding<string>("unknown", null, logEvidence, styleCommits.length ? `Only ${conventional} of ${styleCommits.length} analyzed non-merge subjects match Conventional Commits; confidence is too low.` : "No non-merge commits were available.", styleCommits.length ? Number(conventionalRatio.toFixed(2)) : null);
+  const mergeCommits = commits.filter((item) => item.parents.length > 1);
+  const pullRequestMerges = mergeCommits.filter((item) => /merge pull request/i.test(item.subject)).length;
+  const mergeFlow = pullRequestMerges
+    ? finding("observed", "GitHub pull-request merge commits", logEvidence, `${pullRequestMerges} of ${mergeCommits.length} merge commits use GitHub's pull-request subject.`, 1)
+    : mergeCommits.length
+      ? finding("observed", "Merge commits", logEvidence, `${mergeCommits.length} merge commits were observed; the hosting workflow is not proven.`, 1)
+      : finding<string>("unknown", null, logEvidence, commits.length ? "No merge commits were found in the bounded history; squash or rebase flow is not proven." : "No commits were available.");
+
+  const releaseTags = tags.filter((tag) => /^v?\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(tag)).slice(0, 20);
+  const releaseBranches = branches.filter((branch) => /^(?:release|hotfix)\//i.test(branch)).slice(0, 20);
+  const tagPattern = releaseTags.length
+    ? finding("observed", releaseTags.every((tag) => tag.startsWith("v")) ? "v<major>.<minor>.<patch>" : "<major>.<minor>.<patch>", tagEvidence, `${releaseTags.length} semantic version tag${releaseTags.length === 1 ? "" : "s"} were observed locally.`, 1)
+    : finding<string>("unknown", null, tagEvidence, "No semantic version release tags were observed locally.");
+
+  return {
+    analyzedCommits: commits.length,
+    remotes,
+    hasGithubRemote: remotes.some((remote) => remote.provider === "github"),
+    defaultBranch,
+    integrationBranch,
+    branchPrefixes,
+    ticketPatterns,
+    commitStyle,
+    mergeFlow,
+    release: { tagPattern, tags: releaseTags, branches: releaseBranches },
+  };
+}
+
+function safeGit(root: string, args: string[]): string {
+  try {
+    return git(root, args);
+  } catch {
+    return "";
+  }
+}
+
+function remoteHost(remote: string): string {
+  const withoutCredentials = remote.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/@]+@/i, (prefix) => prefix.slice(0, prefix.indexOf("://") + 3));
+  const urlHost = withoutCredentials.match(/^[a-z][a-z0-9+.-]*:\/\/([^/:]+)/i)?.[1];
+  const scpHost = withoutCredentials.match(/^(?:[^@]+@)?([^:]+):/)?.[1];
+  return (urlHost ?? scpHost ?? "").toLowerCase();
 }
 
 function isCiFile(path: string): boolean {

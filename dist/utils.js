@@ -51,7 +51,7 @@ export function findAdoptedRoot(start) {
     let current = resolve(start);
     while (true) {
         const manifest = readJson(resolve(current, ".android-ai/manifest.json"));
-        if (manifest?.schemaVersion === MANIFEST_SCHEMA_VERSION && typeof manifest.packageVersion === "string" && manifest.files && typeof manifest.files === "object")
+        if ((manifest?.schemaVersion === MANIFEST_SCHEMA_VERSION || manifest?.schemaVersion === 1) && typeof manifest.packageVersion === "string" && manifest.files && typeof manifest.files === "object")
             return current;
         const parent = dirname(current);
         if (parent === current)

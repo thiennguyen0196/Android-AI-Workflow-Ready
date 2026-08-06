@@ -1,6 +1,6 @@
 {
   "name": "@thiennguyen0196/android-ai-workflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Evidence-based Codex workflow adoption for existing Android repositories",
   "type": "module",
   "license": "Apache-2.0",

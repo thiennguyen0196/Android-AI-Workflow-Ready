@@ -6,10 +6,12 @@ import {
   MODEL_SCHEMA_VERSION,
   PACKAGE_VERSION,
   type OwnershipManifest,
+  type AdoptionProfile,
   type RepositoryModel,
   type WorkflowConfig,
 } from "./types.js";
-import { extractSection } from "./lifecycle.js";
+import { extractConfigSection, extractSection } from "./lifecycle.js";
+import { AGENT_NAMES, SKILL_NAMES, validateProfile } from "./profile.js";
 import { readJson, sha256, shellWords } from "./utils.js";
 
 export interface ValidationResult {
@@ -23,12 +25,15 @@ export function validateAdoption(root: string): ValidationResult {
   const manifestValue = readJson<unknown>(resolve(root, ".android-ai/manifest.json"));
   const modelValue = readJson<unknown>(resolve(root, ".android-ai/repository-model.json"));
   const configValue = readJson<unknown>(resolve(root, ".android-ai/config.json"));
+  const profileValue = readJson<unknown>(resolve(root, ".android-ai/workflow.json"));
   const manifest = isOwnershipManifest(manifestValue) ? manifestValue : null;
   const model = isRepositoryModel(modelValue) ? modelValue : null;
   const config = isWorkflowConfig(configValue) ? configValue : null;
+  const profile = isAdoptionProfile(profileValue) ? profileValue : null;
   if (!manifest) errors.push("Missing or schema-invalid .android-ai/manifest.json");
   if (!model) errors.push("Missing or schema-invalid .android-ai/repository-model.json");
   if (!config) errors.push("Missing or schema-invalid .android-ai/config.json");
+  if (!profile) errors.push("Missing or schema-invalid .android-ai/workflow.json");
   if (!manifest) return { errors, warnings };
 
   for (const [path, record] of Object.entries(manifest.files)) {
@@ -38,8 +43,8 @@ export function validateAdoption(root: string): ValidationResult {
       continue;
     }
     const content = readFileSync(absolute, "utf8");
-    const actual = record.kind === "agents-section" ? extractSection(content) : content;
-    if (actual === null) errors.push(`Missing managed AGENTS.md section: ${path}`);
+    const actual = record.kind === "agents-section" ? extractSection(content) : record.kind === "config-section" ? extractConfigSection(content) : content;
+    if (actual === null) errors.push(`Missing managed section: ${path}`);
     else if (sha256(actual) !== record.hash) {
       const message = `Managed content modified: ${path}`;
       if (record.userEditable) warnings.push(message);
@@ -55,11 +60,18 @@ export function validateAdoption(root: string): ValidationResult {
     if (path.endsWith(".md")) checkLinks(root, path, content, errors);
   }
 
-  for (const name of ["repo-explorer", "android-architect", "android-test-engineer", "android-reviewer"]) {
+  for (const name of profile?.selectedAgents ?? []) {
     const path = `.codex/agents/${name}.toml`;
     const content = existsSync(resolve(root, path)) ? readFileSync(resolve(root, path), "utf8") : "";
     for (const field of ["name", "description", "developer_instructions"]) if (!new RegExp(`^${field}\\s*=`, "m").test(content)) errors.push(`${path} is missing ${field}`);
   }
+  for (const name of profile?.selectedSkills ?? []) {
+    const path = `.agents/skills/${name}/SKILL.md`;
+    const content = existsSync(resolve(root, path)) ? readFileSync(resolve(root, path), "utf8") : "";
+    if (!new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---`, "m").test(content)) errors.push(`${path} has invalid skill frontmatter`);
+  }
+  if (profile && model) errors.push(...validateProfile(profile, model));
+  if (existsSync(resolve(root, ".codex/hooks.json"))) errors.push("Project .codex/hooks.json conflicts with managed config.toml hooks.");
 
   if (config) {
     const configuredCommands = [...config.verification.fastChecks, ...config.verification.fullChecks, ...Object.values(config.verification.moduleChecks).flat()];
@@ -85,7 +97,7 @@ export function validateAdoption(root: string): ValidationResult {
 
 function isOwnershipManifest(value: unknown): value is OwnershipManifest {
   if (!isRecord(value) || value.schemaVersion !== MANIFEST_SCHEMA_VERSION || value.packageVersion !== PACKAGE_VERSION || !isSha256(value.inputDigest) || !isRecord(value.files)) return false;
-  return Object.entries(value.files).every(([path, record]) => Boolean(path) && isRecord(record) && isSha256(record.hash) && ["file", "agents-section"].includes(String(record.kind)) && typeof record.executable === "boolean" && typeof record.userEditable === "boolean" && typeof record.provenance === "string" && record.provenance.length > 0);
+  return Object.entries(value.files).every(([path, record]) => Boolean(path) && isRecord(record) && isSha256(record.hash) && ["file", "agents-section", "config-section"].includes(String(record.kind)) && typeof record.executable === "boolean" && typeof record.userEditable === "boolean" && typeof record.provenance === "string" && record.provenance.length > 0);
 }
 
 function isRepositoryModel(value: unknown): value is RepositoryModel {
@@ -94,7 +106,15 @@ function isRepositoryModel(value: unknown): value is RepositoryModel {
   if (!Array.isArray(value.modules) || !value.modules.every((item) => isRecord(item) && item.status === "observed" && typeof item.name === "string" && typeof item.path === "string" && stringArray(item.evidenceIds))) return false;
   if (!isRecord(value.android) || !stringArray(value.android.manifestFiles) || !stringArray(value.android.buildTypes) || !stringArray(value.android.productFlavors) || !findingArray(value.android.entryPoints) || !findingArray(value.android.representativeSourcePackages)) return false;
   if (!isRecord(value.navigation) || !findingArray(value.navigation.approach) || !Array.isArray(value.navigation.nodes) || !Array.isArray(value.navigation.edges)) return false;
-  return findingArray(value.stack) && findingArray(value.architecture) && findingArray(value.features) && findingArray(value.tests) && findingArray(value.quality) && ["not-run", "accepted"].includes(String(value.analysisStatus)) && Array.isArray(value.analysis);
+  return isRecord(value.git) && typeof value.git.analyzedCommits === "number" && Array.isArray(value.git.remotes) && typeof value.git.hasGithubRemote === "boolean" && isRecord(value.git.release) && findingArray(value.stack) && findingArray(value.architecture) && findingArray(value.features) && findingArray(value.tests) && findingArray(value.quality) && ["not-run", "accepted"].includes(String(value.analysisStatus)) && Array.isArray(value.analysis);
+}
+
+function isAdoptionProfile(value: unknown): value is AdoptionProfile {
+  if (!isRecord(value) || value.schemaVersion !== 1 || !isRecord(value.projectManagement) || !["jira", "github-projects", "none"].includes(String(value.projectManagement.provider))) return false;
+  for (const field of ["boardUrl", "projectKey", "connector", "jiraTokenEnvironmentVariable"]) if (value.projectManagement[field] !== null && typeof value.projectManagement[field] !== "string") return false;
+  if (!stringArray(value.selectedSkills) || !value.selectedSkills.every((name) => SKILL_NAMES.includes(name as typeof SKILL_NAMES[number]))) return false;
+  if (!stringArray(value.selectedAgents) || !value.selectedAgents.every((name) => AGENT_NAMES.includes(name as typeof AGENT_NAMES[number]))) return false;
+  return stringArray(value.requiredConnectors) && value.requiredConnectors.every((name) => ["github@openai-curated", "atlassian-rovo@openai-curated-remote"].includes(name)) && ["accepted", "facts-only"].includes(String(value.gitStrategy));
 }
 
 function isWorkflowConfig(value: unknown): value is WorkflowConfig {

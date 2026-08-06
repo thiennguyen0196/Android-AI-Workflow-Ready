@@ -1,4 +1,4 @@
-# Android AI Workflow
+# Android AI Workflow v0.2.0
 
 A Codex-first plugin and CLI that adopts an existing Android repository without imposing a new architecture or silently replacing developer configuration.
 
@@ -19,16 +19,35 @@ npx @thiennguyen0196/android-ai-workflow@latest init --target codex
 
 `init` can also propose marketplace/plugin registration when the plugin is not installed. All global and repository changes appear before the approval prompt.
 
+Interactive initialization scans first, then asks for project management, the board, repository skills, specialist agents, and whether the local-history proposal should become normative guidance. No network fetch or build runs during discovery.
+
 ## Preview, update, validate, and remove
 
 ```bash
 npx @thiennguyen0196/android-ai-workflow@latest init --target codex --dry-run --no-ai
 npx @thiennguyen0196/android-ai-workflow@latest update --dry-run
+npx @thiennguyen0196/android-ai-workflow@latest update --configure
 npx @thiennguyen0196/android-ai-workflow@latest validate
 npx @thiennguyen0196/android-ai-workflow@latest uninstall --dry-run
 ```
 
 The optional Codex analysis pass receives only redacted, bounded repository evidence and runs in a read-only ephemeral session. `--no-ai` keeps adoption fully deterministic. `--yes` approves the displayed setup only; it never approves a push, PR, issue, or GitHub Project write.
+
+Non-interactive initialization uses safe defaults: no project-management provider, facts-only git guidance, the three development flows plus team review, and the `repo-explorer`, `critic-reviewer`, and `test-writer` agents. `create-pr` is added only when a GitHub remote is observed.
+
+Workflow choices can be supplied explicitly:
+
+```bash
+android-ai init --yes --no-ai \
+  --project-management jira \
+  --board-url https://example.atlassian.net/jira/software/projects/MOB/boards/1 \
+  --project-key MOB \
+  --skills fix-bug-flow,new-feature-flow,refactor-flow,create-jira,solve-jira,team-review \
+  --agents repo-explorer,critic-reviewer,test-writer,android-architect \
+  --git-strategy facts-only
+```
+
+Valid providers are `jira`, `github-projects`, and `none`. Use `none` as the value for `--skills` or `--agents` to generate no repository-local entries. Incompatible combinations fail before files are changed; for example, JIRA skills require JIRA configuration, GitHub task skills require an issue-backed GitHub Project and GitHub origin, and `team-review` requires both review agents.
 
 ## Generated repository layer
 
@@ -36,8 +55,12 @@ The exact tree depends on scan evidence. A typical result contains:
 
 ```text
 AGENTS.md                         managed section, preserving existing guidance
-.android-ai/                     config, evidence model, report, ownership hashes
-.codex/agents/                   four read-only Android specialists
+.android-ai/                     scanner config, workflow profile, evidence, report, ownership hashes
+.agents/references/              git strategy and project-management guidance
+.agents/skills/                  selected repository-local workflow skills only
+.codex/agents/                   selected specialists; only test-writer can edit test sources
+.codex/config.toml               managed hook section, preserving developer-owned TOML
+.codex/hooks/                    cross-platform project-tool credential check
 docs/architecture/               overview, modules, navigation, and data flow
 docs/references/                 stack, build/test, conventions, and GitHub workflow
 scripts/verify-ai-change.mjs     affected-module verification without shell eval
@@ -47,7 +70,7 @@ scripts/verify-ai-change.sh      POSIX wrapper
 Example proposal entries use unified diff form and identify external setup separately:
 
 ```diff
-External setup (applied only after approval):
+External setup and shared plugin actions (connector steps are guidance only):
   - Register marketplace from thiennguyen0196/Android-AI-Workflow-Ready
 
 --- /dev/null
@@ -56,19 +79,28 @@ External setup (applied only after approval):
 +{ ... user-editable settings ... }
 ```
 
-## Workflows
+## Project management, skills, and agents
 
-The plugin bundles focused skills for repository bootstrap, feature implementation, bug fixes, refactoring, chores, documentation, code review, pull requests, and GitHub Project tasks. Repository skills are not copied; each workflow reads the generated evidence and references.
+The generated workflow profile is `.android-ai/workflow.json`. `update` reuses it; `update --configure` asks again. Available repository skills are `android-cli`, `create-jira`, `create-github-task`, `create-pr`, `fix-bug-flow`, `new-feature-flow`, `refactor-flow`, `release`, `solve-jira`, `solve-github-task`, `team-review`, and `todo-scan`. The three development flows stay thin and delegate implementation to the plugin's existing bug, feature, and refactor primitives.
 
-GitHub workflows prefer `github@openai-curated` and use local `git`/`gh` only for connector gaps. Review plugin hooks through `/hooks` and authenticate GitHub separately.
+Available agents are `repo-explorer`, `critic-reviewer`, `test-writer`, `android-architect`, and `api-compat-checker`. All are read-only except `test-writer`, whose instructions limit writes to existing test source sets and require handing the patch back to the main agent.
+
+GitHub workflows prefer `github@openai-curated`. JIRA workflows prefer `atlassian-rovo@openai-curated-remote`. Installation and authentication are reported as external setup and are never silently performed. A connector fallback uses `gh auth status` for GitHub or the configured JIRA token environment variable; token values are never stored or printed.
+
+## Git strategy and trusted project hooks
+
+The scanner reads at most 200 local commits plus bounded local refs, remotes, and tags. It detects likely default and integration branches, branch and ticket patterns, commit style, merge flow, and release evidence without fetching. Findings remain proposals in `.agents/references/git-strategy.md` unless the developer selects `--git-strategy accept`.
+
+The managed `.codex/config.toml` section enables project hooks and invokes `.codex/hooks/check-project-tools.mjs` at session start and before matching shell fallbacks. Codex project configuration applies only after the repository is trusted. Review this generated hook and configuration before trusting a repository. An existing project `.codex/hooks.json` is treated as a conflict so one project layer never contains two hook representations.
 
 ## Safety and ownership
 
 - Discovery reads tracked or unignored text files and never invokes Gradle or project scripts.
 - Claims are status-labeled as observed, inferred, recommended, or unknown with evidence IDs.
 - Existing unowned file collisions stop as conflicts, even with `--yes`.
-- Updates replace only unchanged managed content.
-- Uninstall removes only unchanged owned files or the unchanged managed `AGENTS.md` section.
+- Updates replace only unchanged managed content and preserve all content outside the managed sections in `AGENTS.md` and `.codex/config.toml`.
+- v0.2.0 accepts v0.1 manifests for update and uninstall. Obsolete v0.1 agents or skills are deleted only when their hashes still match; modified stale files are preserved with warnings.
+- Uninstall removes only unchanged owned files or unchanged managed sections.
 - Hook scripts are local, deterministic, time-bounded, and inactive outside adopted repositories.
 
 ## Development

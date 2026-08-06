@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-export function inspectPluginSetup(refreshWorkflow = false, runner = runJson) {
+export function inspectPluginSetup(refreshWorkflow = false, profileOrRunner = null, suppliedRunner = runJson) {
+    const profile = typeof profileOrRunner === "function" ? null : profileOrRunner;
+    const runner = typeof profileOrRunner === "function" ? profileOrRunner : suppliedRunner;
     const source = localMarketplaceRoot() ?? "thiennguyen0196/Android-AI-Workflow-Ready";
     try {
         const plugins = runner(["plugin", "list", "--json"]);
@@ -14,6 +16,7 @@ export function inspectPluginSetup(refreshWorkflow = false, runner = runJson) {
         const marketplaceIsGit = marketplace?.marketplaceSource?.sourceType === "git";
         const workflowInstalled = [...ids].some((id) => id.startsWith("android-ai-workflow@"));
         const githubInstalled = ids.has("github@openai-curated");
+        const atlassianInstalled = ids.has("atlassian-rovo@openai-curated-remote");
         const steps = [];
         if (!marketplaceInstalled)
             steps.push(`Register marketplace from ${source}`);
@@ -21,12 +24,14 @@ export function inspectPluginSetup(refreshWorkflow = false, runner = runJson) {
             steps.push("Refresh android-ai-workflow marketplace and plugin installation");
         else if (!workflowInstalled)
             steps.push("Install android-ai-workflow@android-ai-workflow");
-        if (!githubInstalled)
-            steps.push("GitHub integration not detected; install and authenticate github@openai-curated when GitHub workflows are needed");
-        return { codexAvailable: true, marketplaceInstalled, workflowInstalled, githubInstalled, marketplaceSource: source, marketplaceIsGit, refreshWorkflow, steps };
+        if ((profile === null || profile.requiredConnectors.includes("github@openai-curated")) && !githubInstalled)
+            steps.push("External setup: install and authenticate github@openai-curated (not installed automatically)");
+        if (profile?.requiredConnectors.includes("atlassian-rovo@openai-curated-remote") && !atlassianInstalled)
+            steps.push("External setup: install and authenticate atlassian-rovo@openai-curated-remote (not installed automatically)");
+        return { codexAvailable: true, marketplaceInstalled, workflowInstalled, githubInstalled, atlassianInstalled, marketplaceSource: source, marketplaceIsGit, refreshWorkflow, steps };
     }
     catch {
-        return { codexAvailable: false, marketplaceInstalled: false, workflowInstalled: false, githubInstalled: false, marketplaceSource: source, marketplaceIsGit: false, refreshWorkflow, steps: ["Codex CLI is required to register the plugin"] };
+        return { codexAvailable: false, marketplaceInstalled: false, workflowInstalled: false, githubInstalled: false, atlassianInstalled: false, marketplaceSource: source, marketplaceIsGit: false, refreshWorkflow, steps: ["Codex CLI is required to register the plugin"] };
     }
 }
 export function applyPluginSetup(setup, runner = runJson) {
@@ -41,8 +46,10 @@ export function applyPluginSetup(setup, runner = runJson) {
         runner(["plugin", "remove", "android-ai-workflow@android-ai-workflow", "--json"]);
     if (!setup.workflowInstalled || setup.refreshWorkflow)
         runner(["plugin", "add", "android-ai-workflow@android-ai-workflow", "--json"]);
-    if (!setup.githubInstalled)
-        warnings.push("Install and authenticate github@openai-curated before GitHub workflows; local workflows remain available without it.");
+    if (setup.steps.some((step) => step.includes("github@openai-curated")))
+        warnings.push("Install and authenticate github@openai-curated before using selected GitHub workflows.");
+    if (setup.steps.some((step) => step.includes("atlassian-rovo@openai-curated-remote")))
+        warnings.push("Install and authenticate atlassian-rovo@openai-curated-remote before using selected JIRA workflows.");
     return warnings;
 }
 function runJson(args) {

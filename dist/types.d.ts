@@ -1,6 +1,6 @@
-export declare const PACKAGE_VERSION = "0.1.0";
-export declare const MODEL_SCHEMA_VERSION = 1;
-export declare const MANIFEST_SCHEMA_VERSION = 1;
+export declare const PACKAGE_VERSION = "0.2.0";
+export declare const MODEL_SCHEMA_VERSION = 2;
+export declare const MANIFEST_SCHEMA_VERSION = 2;
 export type EvidenceStatus = "observed" | "inferred" | "recommended" | "unknown";
 export interface Evidence {
     id: string;
@@ -50,6 +50,27 @@ export interface AnalysisClaim {
     confidence: number;
     reasoning: string;
 }
+export interface GitRemoteInfo {
+    name: string;
+    host: string;
+    provider: "github" | "other" | "unknown";
+}
+export interface GitRepositoryInfo {
+    analyzedCommits: number;
+    remotes: GitRemoteInfo[];
+    hasGithubRemote: boolean;
+    defaultBranch: Finding<string>;
+    integrationBranch: Finding<string>;
+    branchPrefixes: Array<Finding<string>>;
+    ticketPatterns: Array<Finding<string>>;
+    commitStyle: Finding<string>;
+    mergeFlow: Finding<string>;
+    release: {
+        tagPattern: Finding<string>;
+        tags: string[];
+        branches: string[];
+    };
+}
 export interface RepositoryModel {
     schemaVersion: number;
     packageVersion: string;
@@ -88,11 +109,28 @@ export interface RepositoryModel {
         files: string[];
         gradleCommands: string[];
     };
+    git: GitRepositoryInfo;
     existingAiFiles: string[];
     excludedPaths: string[];
     warnings: string[];
     analysisStatus: "not-run" | "accepted";
     analysis: AnalysisClaim[];
+}
+export type ProjectManagementProvider = "jira" | "github-projects" | "none";
+export type GitStrategyMode = "accepted" | "facts-only";
+export interface AdoptionProfile {
+    schemaVersion: 1;
+    projectManagement: {
+        provider: ProjectManagementProvider;
+        boardUrl: string | null;
+        projectKey: string | null;
+        connector: "atlassian-rovo@openai-curated-remote" | "github@openai-curated" | null;
+        jiraTokenEnvironmentVariable: string | null;
+    };
+    selectedSkills: string[];
+    selectedAgents: string[];
+    requiredConnectors: string[];
+    gitStrategy: GitStrategyMode;
 }
 export interface WorkflowConfig {
     schemaVersion: number;
@@ -113,7 +151,7 @@ export interface WorkflowConfig {
 }
 export interface ManagedFileRecord {
     hash: string;
-    kind: "file" | "agents-section";
+    kind: "file" | "agents-section" | "config-section";
     executable: boolean;
     userEditable: boolean;
     provenance: string;

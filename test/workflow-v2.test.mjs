@@ -1,0 +1,302 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { applyChangePlan, buildChangePlan, buildUninstallPlan } from "../dist/lifecycle.js";
+import { defaultProfile, normalizeProfile, profileFor, validateProfile } from "../dist/profile.js";
+import { defaultConfig } from "../dist/render.js";
+import { scanRepository } from "../dist/scanner.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixtureRoot = resolve(here, "fixtures");
+const cli = resolve(here, "../dist/cli.js");
+
+test("bounded local git analysis proposes branch, ticket, commit, merge, and release facts", () => {
+  const root = fixture();
+  try {
+    commit(root, "feat(MOB-101): initial Android app");
+    for (const [index, subject] of ["fix(MOB-102): correct state", "test: cover state", "refactor: simplify flow", "docs: explain setup"].entries()) {
+      writeFileSync(resolve(root, `history-${index}.txt`), `${subject}\n`);
+      commit(root, subject);
+    }
+    git(root, "checkout", "-qb", "pr/MOB-104-review");
+    writeFileSync(resolve(root, "review.txt"), "reviewed\n");
+    commit(root, "feat(MOB-104): add reviewed change");
+    git(root, "checkout", "-q", "main");
+    git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "-qm", "Merge pull request #104 from pr/MOB-104-review", "pr/MOB-104-review");
+    git(root, "branch", "develop");
+    git(root, "branch", "feat/MOB-103-profile");
+    git(root, "branch", "release/1.2.3");
+    git(root, "tag", "v1.2.3");
+    git(root, "remote", "add", "origin", "git@github.com:example/android-app.git");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+    const model = scanRepository(root, defaultConfig());
+    assert.ok(model.git.analyzedCommits <= 200);
+    assert.equal(model.git.defaultBranch.value, "main");
+    assert.equal(model.git.integrationBranch.value, "develop");
+    assert.equal(model.git.hasGithubRemote, true);
+    assert.ok(model.git.branchPrefixes.some((item) => item.value === "feat/"));
+    assert.ok(model.git.ticketPatterns.some((item) => item.value === "MOB-<number>"));
+    assert.equal(model.git.commitStyle.value, "Conventional Commits");
+    assert.equal(model.git.mergeFlow.value, "GitHub pull-request merge commits");
+    assert.equal(model.git.release.tagPattern.value, "v<major>.<minor>.<patch>");
+    assert.ok(model.git.release.branches.includes("release/1.2.3"));
+    assert.ok(model.evidence.some((item) => item.path === "git:log"));
+    assert.ok(defaultProfile(model).selectedSkills.includes("create-pr"));
+    const releaseProfile = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["release"], agents: [], gitStrategy: "facts-only" });
+    assert.ok(buildChangePlan(root, model, defaultConfig(), releaseProfile).changes.some((change) => change.path === ".agents/references/release.md"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("low-confidence git history remains facts-only and does not invent a commit rule", () => {
+  const root = fixture();
+  try {
+    commit(root, "misc changes");
+    const model = scanRepository(root, defaultConfig());
+    assert.equal(model.git.commitStyle.status, "unknown");
+    const profile = defaultProfile(model);
+    assert.equal(profile.gitStrategy, "facts-only");
+    assert.deepEqual(profile.selectedAgents, ["critic-reviewer", "repo-explorer", "test-writer"]);
+    assert.equal(profile.selectedSkills.includes("create-pr"), false);
+    applyChangePlan(root, buildChangePlan(root, model, defaultConfig(), profile));
+    assert.match(readFileSync(resolve(root, ".agents/references/git-strategy.md"), "utf8"), /developer confirmation required/);
+    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /proposals only/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("convention plugin aliases and type-safe project accessors model Android modules", () => {
+  const root = fixture("version-catalog");
+  try {
+    writeFileSync(resolve(root, "gradle/libs.versions.toml"), `[versions]\nagp = "8.7.0"\n[plugins]\nandroid-application = { id = "com.android.application", version.ref = "agp" }\nsample-android-library-compose = { id = "sample.project.convention", version = "1" }\n`);
+    writeFileSync(resolve(root, "build-logic/build.gradle.kts"), `plugins { \`kotlin-dsl\` }\ngradlePlugin { plugins { create("androidLibrary") { id = "sample.project.convention"; implementationClass = "fixture.AndroidLibraryConventionPlugin" } } }\n`);
+    mkdirSync(resolve(root, "build-logic/src/main/kotlin/fixture"), { recursive: true });
+    writeFileSync(resolve(root, "build-logic/src/main/kotlin/fixture/AndroidLibraryConventionPlugin.kt"), `package fixture\nclass AndroidLibraryConventionPlugin { fun apply() { pluginManager.apply("com.android.library") } }\n`);
+    writeFileSync(resolve(root, "settings.gradle.kts"), `${readFileSync(resolve(root, "settings.gradle.kts"), "utf8")}\ninclude(":core:data-store")\n`);
+    writeFileSync(resolve(root, "app/build.gradle.kts"), `${readFileSync(resolve(root, "app/build.gradle.kts"), "utf8")}\ndependencies { implementation(projects.core.dataStore) }\n`);
+    mkdirSync(resolve(root, "core/data-store/src/main"), { recursive: true });
+    writeFileSync(resolve(root, "core/data-store/build.gradle.kts"), `plugins { alias(libs.plugins.sample.android.library.compose) }\nandroid { namespace = "fixture.data" }\n`);
+    writeFileSync(resolve(root, "core/data-store/src/main/AndroidManifest.xml"), "<manifest />\n");
+    const model = scanRepository(root, defaultConfig());
+    assert.equal(model.modules.find((item) => item.name === ":core:data-store")?.type, "library");
+    assert.ok(model.modules.find((item) => item.name === ":app")?.dependencies.includes(":core:data-store"));
+    assert.ok(!model.modules.some((item) => item.name.startsWith(":build-logic")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("profiles enforce provider, GitHub origin, release evidence, and team-review dependencies", () => {
+  const root = fixture();
+  try {
+    const model = scanRepository(root, defaultConfig());
+    const normalized = normalizeProfile({ schemaVersion: 1, projectManagement: { provider: "jira", boardUrl: " https://example.atlassian.net/projects/mob ", projectKey: "mob" }, selectedSkills: ["create-jira", "unknown"], selectedAgents: ["repo-explorer", "unknown"], gitStrategy: "accepted" }, model);
+    assert.equal(normalized.projectManagement.projectKey, "MOB");
+    assert.deepEqual(normalized.selectedSkills, ["create-jira"]);
+    assert.deepEqual(normalized.requiredConnectors, ["atlassian-rovo@openai-curated-remote"]);
+    const jiraMismatch = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["create-jira"], agents: [], gitStrategy: "facts-only" });
+    assert.match(validateProfile(jiraMismatch, model).join("\n"), /require JIRA/);
+    const githubMismatch = profileFor(model, { provider: "github-projects", boardUrl: "https://github.com/orgs/example/projects/1", projectKey: null, skills: ["create-github-task"], agents: [], gitStrategy: "facts-only" });
+    assert.match(validateProfile(githubMismatch, model).join("\n"), /GitHub remote/);
+    const reviewMismatch = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["team-review"], agents: ["repo-explorer"], gitStrategy: "facts-only" });
+    assert.match(validateProfile(reviewMismatch, model).join("\n"), /critic-reviewer/);
+    assert.match(validateProfile(reviewMismatch, model).join("\n"), /test-writer/);
+    const releaseMismatch = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["release"], agents: [], gitStrategy: "facts-only" });
+    assert.match(validateProfile(releaseMismatch, model).join("\n"), /release-tag or release-branch evidence/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("generation contains only selected skills and agents and accepted git rules", () => {
+  const root = fixture();
+  try {
+    git(root, "remote", "add", "origin", "https://github.com/example/android.git");
+    const model = scanRepository(root, defaultConfig());
+    const profile = profileFor(model, {
+      provider: "github-projects",
+      boardUrl: "https://github.com/orgs/example/projects/1",
+      projectKey: null,
+      skills: ["create-github-task", "solve-github-task", "team-review"],
+      agents: ["critic-reviewer", "test-writer"],
+      gitStrategy: "accepted",
+    });
+    const plan = buildChangePlan(root, model, defaultConfig(), profile);
+    assert.deepEqual(plan.conflicts, []);
+    applyChangePlan(root, plan);
+    assert.deepEqual(readdirSync(resolve(root, ".agents/skills")).sort(), ["create-github-task", "solve-github-task", "team-review"]);
+    assert.deepEqual(readdirSync(resolve(root, ".codex/agents")).sort(), ["critic-reviewer.toml", "test-writer.toml"]);
+    assert.match(readFileSync(resolve(root, ".codex/agents/test-writer.toml"), "utf8"), /sandbox_mode = "workspace-write"[\s\S]*src\/test/);
+    assert.match(readFileSync(resolve(root, ".codex/agents/critic-reviewer.toml"), "utf8"), /sandbox_mode = "read-only"/);
+    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /confirmed branch, ticket, commit, merge, and release rules/);
+    assert.equal(existsSync(resolve(root, ".agents/references/release.md")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("managed TOML preserves developer configuration and hooks.json conflicts", () => {
+  const root = fixture("existing-ai");
+  try {
+    const original = readFileSync(resolve(root, ".codex/config.toml"), "utf8");
+    const model = scanRepository(root, defaultConfig());
+    applyChangePlan(root, buildChangePlan(root, model, defaultConfig()));
+    const configured = readFileSync(resolve(root, ".codex/config.toml"), "utf8");
+    assert.ok(configured.startsWith(original.trimEnd()));
+    assert.match(configured, /android-ai-workflow:config:start/);
+    assert.match(configured, /check-project-tools\.mjs/);
+    applyChangePlan(root, buildUninstallPlan(root));
+    assert.equal(readFileSync(resolve(root, ".codex/config.toml"), "utf8").trim(), original.trim());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  const conflictRoot = fixture();
+  try {
+    mkdirSync(resolve(conflictRoot, ".codex"), { recursive: true });
+    writeFileSync(resolve(conflictRoot, ".codex/hooks.json"), "{}\n");
+    const plan = buildChangePlan(conflictRoot, scanRepository(conflictRoot, defaultConfig()), defaultConfig());
+    assert.match(plan.conflicts.join("\n"), /hooks\.json/);
+  } finally {
+    rmSync(conflictRoot, { recursive: true, force: true });
+  }
+});
+
+test("project hook warns for missing connectors, blocks only matching fallbacks, and never prints tokens", () => {
+  const root = fixture();
+  try {
+    const model = scanRepository(root, defaultConfig());
+    const profile = profileFor(model, {
+      provider: "jira",
+      boardUrl: "https://example.atlassian.net/jira/software/projects/MOB/boards/1",
+      projectKey: "MOB",
+      skills: ["create-jira"],
+      agents: [],
+      gitStrategy: "facts-only",
+    });
+    applyChangePlan(root, buildChangePlan(root, model, defaultConfig(), profile));
+    const hook = resolve(root, ".codex/hooks/check-project-tools.mjs");
+    const session = runProjectHook(root, hook, "session-start", { hook_event_name: "SessionStart" }, { PATH: "" });
+    assert.match(session.stdout, /install and authenticate/i);
+    const unrelated = runProjectHook(root, hook, "pre-tool-use", { hook_event_name: "PreToolUse", tool_input: { command: "./gradlew test" } });
+    assert.equal(unrelated.stdout, "");
+    const blocked = runProjectHook(root, hook, "pre-tool-use", { hook_event_name: "PreToolUse", tool_input: { command: "curl https://example.atlassian.net/rest/api/3/issue" } });
+    assert.match(blocked.stdout, /permissionDecision.*deny/);
+    const secret = "never-print-this-token";
+    const allowed = runProjectHook(root, hook, "pre-tool-use", { hook_event_name: "PreToolUse", tool_input: { command: "curl https://example.atlassian.net/rest/api/3/issue" } }, { JIRA_API_TOKEN: secret });
+    assert.equal(allowed.stdout, "");
+    assert.doesNotMatch(`${session.stdout}${blocked.stdout}`, new RegExp(secret));
+
+    git(root, "remote", "add", "origin", "https://github.com/example/android.git");
+    const githubModel = scanRepository(root, defaultConfig());
+    const githubProfile = profileFor(githubModel, {
+      provider: "github-projects",
+      boardUrl: "https://github.com/orgs/example/projects/1",
+      projectKey: null,
+      skills: ["create-github-task"],
+      agents: [],
+      gitStrategy: "facts-only",
+    });
+    applyChangePlan(root, buildChangePlan(root, githubModel, defaultConfig(), githubProfile));
+    const githubBlocked = runProjectHook(root, hook, "pre-tool-use", { hook_event_name: "PreToolUse", tool_input: { command: "gh issue create --title task" } }, { PATH: "" });
+    assert.match(githubBlocked.stdout, /permissionDecision.*deny/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("v1 migration deletes unchanged stale files and preserves modified stale files", () => {
+  const root = fixture();
+  try {
+    const model = scanRepository(root, defaultConfig());
+    applyChangePlan(root, buildChangePlan(root, model, defaultConfig()));
+    const manifestPath = resolve(root, ".android-ai/manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const stale = ".codex/agents/android-reviewer.toml";
+    const modified = ".codex/agents/android-test-engineer.toml";
+    writeFileSync(resolve(root, stale), "legacy unchanged\n");
+    writeFileSync(resolve(root, modified), "legacy original\nDeveloper change\n");
+    manifest.schemaVersion = 1;
+    manifest.packageVersion = "0.1.0";
+    manifest.files[stale] = record("legacy unchanged\n", stale);
+    manifest.files[modified] = record("legacy original\n", modified);
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+    const update = buildChangePlan(root, scanRepository(root, defaultConfig()), defaultConfig());
+    assert.ok(update.changes.some((change) => change.path === stale && change.action === "delete"));
+    assert.match(update.warnings.join("\n"), /Preserved modified stale managed file.*android-test-engineer/);
+    applyChangePlan(root, update);
+    assert.equal(existsSync(resolve(root, stale)), false);
+    assert.equal(existsSync(resolve(root, modified)), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI supports safe defaults, explicit configuration, update --configure, and clear invalid selections", () => {
+  const root = fixture();
+  try {
+    const safe = spawnSync(process.execPath, [cli, "init", "--dry-run", "--no-ai"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    assert.equal(safe.status, 0, safe.stderr);
+    assert.match(safe.stdout, /"provider": "none"/);
+    assert.match(safe.stdout, /"gitStrategy": "facts-only"/);
+    const invalid = spawnSync(process.execPath, [cli, "init", "--dry-run", "--no-ai", "--skills", "not-a-skill"], { cwd: root, encoding: "utf8" });
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /Unknown skill/);
+
+    applyChangePlan(root, buildChangePlan(root, scanRepository(root, defaultConfig()), defaultConfig()));
+    const reused = spawnSync(process.execPath, [cli, "update", "--dry-run", "--no-ai"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    assert.equal(reused.status, 0, reused.stderr);
+    assert.match(reused.stdout, /No repository file changes/);
+    const configured = spawnSync(process.execPath, [cli, "update", "--configure", "--dry-run", "--no-ai", "--project-management", "jira", "--board-url", "https://example.atlassian.net/projects/MOB", "--project-key", "mob", "--skills", "create-jira,solve-jira", "--agents", "repo-explorer", "--git-strategy", "accept"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    assert.equal(configured.status, 0, configured.stderr);
+    assert.match(configured.stdout, /"provider": "jira"/);
+    assert.match(configured.stdout, /"projectKey": "MOB"/);
+    assert.match(configured.stdout, /"gitStrategy": "accepted"/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("generic package templates contain no source-project domain identifiers", () => {
+  const templates = resolve(here, "../templates");
+  const content = filesUnder(templates).map((path) => readFileSync(path, "utf8")).join("\n");
+  for (const forbidden of ["Yorkie", "RTCOLLABPLATFORM", "CRDT", "Client", "Document"]) assert.doesNotMatch(content, new RegExp(`\\b${forbidden}\\b`, "i"));
+});
+
+function fixture(name = "compose-kts") {
+  const root = mkdtempSync(join(tmpdir(), `android-ai-v2-${name}-`));
+  cpSync(resolve(fixtureRoot, name), root, { recursive: true });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  return root;
+}
+
+function commit(root, subject) {
+  git(root, "add", ".");
+  git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", subject);
+}
+
+function git(root, ...args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+function runProjectHook(root, hook, mode, payload, extraEnv = {}) {
+  return spawnSync(process.execPath, [hook, mode], { cwd: root, input: JSON.stringify(payload), encoding: "utf8", env: { ...process.env, ...extraEnv } });
+}
+
+function record(content, path) {
+  return { hash: createHash("sha256").update(content).digest("hex"), kind: "file", executable: false, userEditable: false, provenance: `android-ai-workflow@0.1.0:render:${path}` };
+}
+
+function filesUnder(root) {
+  return readdirSync(root, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? filesUnder(resolve(root, entry.name)) : [resolve(root, entry.name)]);
+}

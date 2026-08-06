@@ -8,6 +8,7 @@ import { cachedAnalysisFor, enrichWithCodex } from "./analyzer.js";
 import { applyChangePlan, buildChangePlan, buildUninstallPlan, formatPlan } from "./lifecycle.js";
 import { applyPluginSetup, inspectPluginSetup } from "./plugins.js";
 import { defaultConfig, normalizeConfig } from "./render.js";
+import { AGENT_NAMES, SKILL_NAMES, defaultProfile, normalizeProfile, profileFor, recommendedAgents } from "./profile.js";
 import { scanRepository, UnsupportedRepositoryError } from "./scanner.js";
 import { findGitRoot, readJson } from "./utils.js";
 import { validateAdoption } from "./validation.js";
@@ -27,6 +28,13 @@ async function main() {
                 "dry-run": { type: "boolean" },
                 yes: { type: "boolean", short: "y" },
                 "no-ai": { type: "boolean" },
+                "project-management": { type: "string" },
+                "board-url": { type: "string" },
+                "project-key": { type: "string" },
+                skills: { type: "string" },
+                agents: { type: "string" },
+                "git-strategy": { type: "string" },
+                configure: { type: "boolean" },
                 help: { type: "boolean", short: "h" },
             },
         });
@@ -43,12 +51,17 @@ async function main() {
         return usage(EXIT.usage);
     if (command !== "init" && parsed.values.target !== undefined)
         return fail(`--target is not valid for ${command}.`, EXIT.usage);
+    const configurationFlags = ["project-management", "board-url", "project-key", "skills", "agents", "git-strategy", "configure"];
+    if ((command === "validate" || command === "uninstall") && configurationFlags.some((name) => parsed.values[name] !== undefined))
+        return fail(`${command} does not accept workflow configuration options.`, EXIT.usage);
     if (command === "validate" && (parsed.values["dry-run"] || parsed.values.yes || parsed.values["no-ai"]))
         return fail("validate does not accept --dry-run, --yes, or --no-ai.", EXIT.usage);
     if (command === "uninstall" && parsed.values["no-ai"])
         return fail("--no-ai is not valid for uninstall.", EXIT.usage);
+    if (command === "init" && parsed.values.configure)
+        return fail("--configure is valid only for update.", EXIT.usage);
     if (command === "init" && (parsed.values.target ?? "codex") !== "codex")
-        return fail("Only --target codex is supported in v1.", EXIT.unsupported);
+        return fail("Only --target codex is supported.", EXIT.unsupported);
     const root = findGitRoot(process.cwd());
     if (!root)
         return fail("Run this command inside a Git repository.", EXIT.unsupported);
@@ -68,6 +81,15 @@ async function main() {
         if (error instanceof UnsupportedRepositoryError)
             return fail(error.message, EXIT.unsupported);
         throw error;
+    }
+    const existingProfile = readJson(resolve(root, ".android-ai/workflow.json"));
+    const baseProfile = command === "update" && existingProfile ? normalizeProfile(existingProfile, model) : defaultProfile(model);
+    let profile;
+    try {
+        profile = await configureProfile(model, baseProfile, parsed.values, command === "init" || Boolean(parsed.values.configure));
+    }
+    catch (error) {
+        return fail(error instanceof Error ? error.message : String(error), EXIT.usage);
     }
     const wantsAi = !parsed.values["no-ai"] && (Boolean(parsed.values.yes) || await confirm("Run optional read-only Codex analysis?", false));
     if (!wantsAi) {
@@ -89,8 +111,8 @@ async function main() {
                 model.warnings.push(result.warning);
         }
     }
-    const setup = inspectPluginSetup(command === "update");
-    const plan = buildChangePlan(root, model, config, setup.steps);
+    const setup = inspectPluginSetup(command === "update", profile);
+    const plan = buildChangePlan(root, model, config, profile, setup.steps);
     console.log(`Android repository: ${model.repository.name}`);
     console.log(`Evidence: ${model.evidence.length}; modules: ${model.modules.length}; input: ${model.repository.inputDigest.slice(0, 12)}`);
     console.log("\n" + formatPlan(plan));
@@ -156,12 +178,113 @@ async function confirm(question, fallback) {
         terminal.close();
     }
 }
+async function configureProfile(model, base, values, questionnaire) {
+    let provider = parseProvider(values["project-management"], base.projectManagement.provider);
+    let boardUrl = stringValue(values["board-url"]) ?? base.projectManagement.boardUrl;
+    let projectKey = stringValue(values["project-key"]) ?? base.projectManagement.projectKey;
+    let skills = parseSelection(values.skills, SKILL_NAMES, base.selectedSkills, "skill");
+    let agents = parseSelection(values.agents, AGENT_NAMES, base.selectedAgents, "agent");
+    let gitStrategy = parseGitStrategy(values["git-strategy"], base.gitStrategy);
+    const interactive = questionnaire && !values.yes && input.isTTY && output.isTTY;
+    if (interactive) {
+        if (values["project-management"] === undefined)
+            provider = parseProvider(await ask(`Project management (jira, github-projects, none) [${provider}] `), provider);
+        if (provider !== "none") {
+            if (values["board-url"] === undefined)
+                boardUrl = await askRequired(`Board URL${boardUrl ? ` [${boardUrl}]` : ""}: `, boardUrl);
+            if (provider === "jira" && values["project-key"] === undefined)
+                projectKey = await askRequired(`JIRA project key${projectKey ? ` [${projectKey}]` : ""}: `, projectKey);
+        }
+        else {
+            boardUrl = null;
+            projectKey = null;
+        }
+        if (values.skills === undefined)
+            skills = parseSelection(await ask(`Skills (${SKILL_NAMES.join(", ")}; none) [${skills.join(",") || "none"}] `), SKILL_NAMES, skills, "skill");
+        if (values.agents === undefined) {
+            const recommended = recommendedAgents(model);
+            agents = parseSelection(await ask(`Agents (${AGENT_NAMES.join(", ")}; none) [${recommended.join(",")}] `), AGENT_NAMES, recommended, "agent");
+        }
+        if (values["git-strategy"] === undefined) {
+            console.log(`Git proposal: default=${model.git.defaultBranch.value ?? "unknown"}; integration=${model.git.integrationBranch.value ?? "unknown"}; commit=${model.git.commitStyle.value ?? "unknown"}; releases=${model.git.release.tagPattern.value ?? "unknown"}.`);
+            gitStrategy = await confirm("Accept these local-history findings as repository rules?", false) ? "accepted" : "facts-only";
+        }
+    }
+    if (provider === "none")
+        boardUrl = projectKey = null;
+    return profileFor(model, {
+        provider,
+        boardUrl,
+        projectKey,
+        skills,
+        agents,
+        gitStrategy,
+        jiraTokenEnvironmentVariable: base.projectManagement.jiraTokenEnvironmentVariable,
+    });
+}
+function parseProvider(value, fallback) {
+    if (value === undefined || value === "")
+        return fallback;
+    if (value === "jira" || value === "github-projects" || value === "none")
+        return value;
+    throw new Error(`Invalid project management provider: ${String(value)}. Use jira, github-projects, or none.`);
+}
+function parseGitStrategy(value, fallback) {
+    if (value === undefined || value === "")
+        return fallback;
+    if (value === "accept")
+        return "accepted";
+    if (value === "facts-only")
+        return "facts-only";
+    throw new Error(`Invalid git strategy: ${String(value)}. Use accept or facts-only.`);
+}
+function parseSelection(value, allowed, fallback, label) {
+    if (value === undefined || value === "")
+        return fallback;
+    if (value === "none")
+        return [];
+    if (typeof value !== "string")
+        throw new Error(`Invalid ${label} selection.`);
+    const names = [...new Set(value.split(",").map((name) => name.trim()).filter(Boolean))].sort();
+    const invalid = names.filter((name) => !allowed.includes(name));
+    if (invalid.length)
+        throw new Error(`Unknown ${label}${invalid.length === 1 ? "" : "s"}: ${invalid.join(", ")}.`);
+    return names;
+}
+function stringValue(value) {
+    return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+async function ask(question) {
+    const terminal = createInterface({ input, output });
+    try {
+        return (await terminal.question(question)).trim();
+    }
+    finally {
+        terminal.close();
+    }
+}
+async function askRequired(question, fallback) {
+    const answer = await ask(question);
+    if (answer)
+        return answer;
+    if (fallback)
+        return fallback;
+    throw new Error("A value is required for the selected project-management provider.");
+}
 function usage(code) {
     console.log(`Usage:
-  android-ai init [--target codex] [--dry-run] [--yes] [--no-ai]
-  android-ai update [--dry-run] [--yes] [--no-ai]
+  android-ai init [--target codex] [--dry-run] [--yes] [--no-ai] [workflow options]
+  android-ai update [--configure] [--dry-run] [--yes] [--no-ai] [workflow options]
   android-ai validate
-  android-ai uninstall [--dry-run] [--yes]`);
+  android-ai uninstall [--dry-run] [--yes]
+
+Workflow options:
+  --project-management jira|github-projects|none
+  --board-url URL
+  --project-key KEY
+  --skills name1,name2|none
+  --agents name1,name2|none
+  --git-strategy accept|facts-only`);
     process.exitCode = code;
 }
 function fail(message, code) {

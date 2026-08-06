@@ -11,4 +11,4 @@ description: Diagnose and fix an Android defect at its root cause using reposito
 4. Add a failing regression check when practical; do not force a test where the repository has no suitable boundary.
 5. Apply the smallest architecture-consistent fix without unrelated cleanup or dependency changes.
 6. Run the regression check and `node scripts/verify-ai-change.mjs`.
-7. Use `android-reviewer` for lifecycle, concurrency, security, or high-impact fixes. Report root cause, fix, verification, and remaining uncertainty.
+7. Use `critic-reviewer` for lifecycle, concurrency, security, or high-impact fixes when that repository agent is selected. Report root cause, fix, verification, and remaining uncertainty.

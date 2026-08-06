@@ -1,16 +1,22 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { MANIFEST_SCHEMA_VERSION, PACKAGE_VERSION, } from "./types.js";
-import { AGENTS_END, AGENTS_START, renderAgentsSection, renderModuleAgentsSections, renderRepositoryFiles } from "./render.js";
+import { AGENTS_END, AGENTS_START, CONFIG_END, CONFIG_START, renderAgentsSection, renderConfigSection, renderModuleAgentsSections, renderRepositoryFiles } from "./render.js";
+import { defaultProfile, validateProfile } from "./profile.js";
 import { readJson, sha256, stableStringify } from "./utils.js";
 const MANIFEST_PATH = ".android-ai/manifest.json";
-export function buildChangePlan(root, model, config, externalSteps = []) {
-    const previous = readJson(resolve(root, MANIFEST_PATH));
+export function buildChangePlan(root, model, config, profile = defaultProfile(model), externalSteps = []) {
+    const manifestAbsolute = resolve(root, MANIFEST_PATH);
+    const loadedManifest = readJson(manifestAbsolute);
+    const previous = loadedManifest && [1, MANIFEST_SCHEMA_VERSION].includes(loadedManifest.schemaVersion) && loadedManifest.files && typeof loadedManifest.files === "object" ? loadedManifest : null;
     const existingConfigPath = resolve(root, ".android-ai/config.json");
     const existingConfig = existsSync(existingConfigPath) ? readFileSync(existingConfigPath, "utf8") : null;
-    const desired = renderRepositoryFiles(model, config, existingConfig);
+    const desired = renderRepositoryFiles(model, config, profile, existingConfig);
     const changes = [];
-    const conflicts = [];
+    const conflicts = validateProfile(profile, model);
+    if (existsSync(manifestAbsolute) && !previous)
+        conflicts.push(`${MANIFEST_PATH}: unsupported or invalid ownership manifest; only schema v1 and v2 can be updated`);
+    const warnings = [...model.warnings];
     const records = {};
     for (const [path, rendered] of desired) {
         const absolute = resolve(root, path);
@@ -34,9 +40,24 @@ export function buildChangePlan(root, model, config, externalSteps = []) {
         if (current !== rendered.content)
             changes.push({ path, action: current === null ? "create" : "update", before: current, after: rendered.content, executable: rendered.executable });
     }
-    planAgentsSection(root, "AGENTS.md", renderAgentsSection(model), previous, changes, conflicts, records);
+    planManagedSection(root, "AGENTS.md", renderAgentsSection(model, profile), AGENTS_START, AGENTS_END, "agents-section", previous, changes, conflicts, records);
     for (const [path, section] of renderModuleAgentsSections(model))
-        planAgentsSection(root, path, section, previous, changes, conflicts, records);
+        planManagedSection(root, path, section, AGENTS_START, AGENTS_END, "agents-section", previous, changes, conflicts, records);
+    const hooksJson = resolve(root, ".codex/hooks.json");
+    if (existsSync(hooksJson))
+        conflicts.push(".codex/hooks.json: project hook configuration conflicts with managed .codex/config.toml hooks; review and consolidate it first");
+    const configTomlPath = ".codex/config.toml";
+    const configToml = existsSync(resolve(root, configTomlPath)) ? readFileSync(resolve(root, configTomlPath), "utf8") : "";
+    const developerToml = removeMarkedSection(configToml, CONFIG_START, CONFIG_END);
+    const featuresBlock = developerToml.match(/(?:^|\n)\[features\]\s*\n([\s\S]*?)(?=\n\[|$)/)?.[1] ?? "";
+    const hooksEnabled = /(?:^|\n)\s*features\.hooks\s*=\s*true\b/m.test(developerToml) || /(?:^|\n)\s*hooks\s*=\s*true\b/m.test(featuresBlock);
+    if (/\[features\]/m.test(developerToml) && !hooksEnabled) {
+        conflicts.push(`${configTomlPath}: existing [features] table must enable hooks before the managed hook block can be added safely`);
+    }
+    else {
+        planManagedSection(root, configTomlPath, renderConfigSection(hooksEnabled), CONFIG_START, CONFIG_END, "config-section", previous, changes, conflicts, records);
+    }
+    planStaleManagedContent(root, previous, changes, records, warnings);
     const manifest = {
         schemaVersion: MANIFEST_SCHEMA_VERSION,
         packageVersion: PACKAGE_VERSION,
@@ -47,12 +68,12 @@ export function buildChangePlan(root, model, config, externalSteps = []) {
     const currentManifest = existsSync(resolve(root, MANIFEST_PATH)) ? readFileSync(resolve(root, MANIFEST_PATH), "utf8") : null;
     if (currentManifest !== manifestContent)
         changes.push({ path: MANIFEST_PATH, action: currentManifest === null ? "create" : "update", before: currentManifest, after: manifestContent, executable: false });
-    return { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), conflicts: conflicts.sort(), externalSteps, warnings: [...model.warnings] };
+    return { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), conflicts: [...new Set(conflicts)].sort(), externalSteps, warnings: [...new Set(warnings)].sort() };
 }
-function planAgentsSection(root, path, section, previous, changes, conflicts, records) {
+function planManagedSection(root, path, section, startMarker, endMarker, kind, previous, changes, conflicts, records) {
     const absolute = resolve(root, path);
     const current = existsSync(absolute) ? readFileSync(absolute, "utf8") : "";
-    const existingSection = extractSection(current);
+    const existingSection = extractMarkedSection(current, startMarker, endMarker);
     const oldRecord = previous?.files[path];
     if (existingSection !== null && oldRecord && sha256(existingSection) !== oldRecord.hash && existingSection !== section) {
         conflicts.push(`${path}: managed section was modified`);
@@ -63,15 +84,44 @@ function planAgentsSection(root, path, section, previous, changes, conflicts, re
         conflicts.push(`${path}: unowned android-ai-workflow section exists`);
         return;
     }
-    const after = replaceSection(current, section);
-    records[path] = { hash: sha256(section), kind: "agents-section", executable: false, userEditable: false, provenance: `android-ai-workflow@${PACKAGE_VERSION}:managed-section:${path}` };
+    const after = replaceMarkedSection(current, section, startMarker, endMarker);
+    records[path] = { hash: sha256(section), kind, executable: false, userEditable: false, provenance: `android-ai-workflow@${PACKAGE_VERSION}:managed-section:${path}` };
     if (after !== current)
         changes.push({ path, action: current ? "update" : "create", before: current || null, after, executable: false });
 }
+function planStaleManagedContent(root, previous, changes, records, warnings) {
+    for (const [path, record] of Object.entries(previous?.files ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+        if (records[path] || !isSafeManagedPath(root, path))
+            continue;
+        const absolute = resolve(root, path);
+        if (!existsSync(absolute))
+            continue;
+        const current = readFileSync(absolute, "utf8");
+        if (record.kind === "agents-section" || record.kind === "config-section") {
+            const [start, end] = record.kind === "config-section" ? [CONFIG_START, CONFIG_END] : [AGENTS_START, AGENTS_END];
+            const section = extractMarkedSection(current, start, end);
+            if (section === null)
+                continue;
+            if (sha256(section) !== record.hash) {
+                warnings.push(`Preserved modified stale managed section: ${path}`);
+                continue;
+            }
+            const after = removeMarkedSection(current, start, end);
+            changes.push({ path, action: after.trim() ? "update" : "delete", before: current, after: after.trim() ? after : null, executable: false });
+        }
+        else if (sha256(current) === record.hash) {
+            changes.push({ path, action: "delete", before: current, after: null, executable: record.executable });
+        }
+        else {
+            warnings.push(`Preserved modified stale managed file: ${path}`);
+        }
+    }
+}
 export function buildUninstallPlan(root) {
     const manifest = readJson(resolve(root, MANIFEST_PATH));
-    if (!manifest)
+    if (!manifest || ![1, MANIFEST_SCHEMA_VERSION].includes(manifest.schemaVersion) || !manifest.files || typeof manifest.files !== "object") {
         return { changes: [], conflicts: [`${MANIFEST_PATH}: missing or invalid ownership manifest`], externalSteps: [], warnings: [] };
+    }
     const changes = [];
     const conflicts = [];
     const warnings = [];
@@ -84,15 +134,16 @@ export function buildUninstallPlan(root) {
         if (!existsSync(absolute))
             continue;
         const current = readFileSync(absolute, "utf8");
-        if (record.kind === "agents-section") {
-            const section = extractSection(current);
+        if (record.kind === "agents-section" || record.kind === "config-section") {
+            const [start, end] = record.kind === "config-section" ? [CONFIG_START, CONFIG_END] : [AGENTS_START, AGENTS_END];
+            const section = extractMarkedSection(current, start, end);
             if (section === null)
                 continue;
             if (sha256(section) !== record.hash) {
                 warnings.push(`Preserved modified managed section: ${path}`);
                 continue;
             }
-            const after = removeSection(current);
+            const after = removeMarkedSection(current, start, end);
             changes.push({ path, action: after.trim() ? "update" : "delete", before: current, after: after.trim() ? after : null, executable: false });
         }
         else if (sha256(current) === record.hash) {
@@ -173,7 +224,7 @@ function isSafeManagedPath(root, path) {
 export function formatPlan(plan) {
     const lines = [];
     if (plan.externalSteps.length) {
-        lines.push("External setup (applied only after approval):", ...plan.externalSteps.map((step) => `  - ${step}`), "");
+        lines.push("External setup and shared plugin actions (connector steps are guidance only):", ...plan.externalSteps.map((step) => `  - ${step}`), "");
     }
     if (plan.conflicts.length)
         lines.push("Conflicts:", ...plan.conflicts.map((conflict) => `  - ${conflict}`), "");
@@ -193,20 +244,26 @@ function unifiedDiff(change) {
     return lines.join("\n");
 }
 export function extractSection(content) {
-    const start = content.indexOf(AGENTS_START);
-    const end = content.indexOf(AGENTS_END);
+    return extractMarkedSection(content, AGENTS_START, AGENTS_END);
+}
+export function extractConfigSection(content) {
+    return extractMarkedSection(content, CONFIG_START, CONFIG_END);
+}
+function extractMarkedSection(content, startMarker, endMarker) {
+    const start = content.indexOf(startMarker);
+    const end = content.indexOf(endMarker);
     if (start < 0 || end < start)
         return null;
-    return content.slice(start, end + AGENTS_END.length);
+    return content.slice(start, end + endMarker.length);
 }
-function replaceSection(content, section) {
-    const existing = extractSection(content);
+function replaceMarkedSection(content, section, startMarker, endMarker) {
+    const existing = extractMarkedSection(content, startMarker, endMarker);
     if (existing !== null)
         return `${content.slice(0, content.indexOf(existing))}${section}${content.slice(content.indexOf(existing) + existing.length)}`;
     return `${content.trimEnd()}${content.trim() ? "\n\n" : ""}${section}\n`;
 }
-function removeSection(content) {
-    const section = extractSection(content);
+function removeMarkedSection(content, startMarker, endMarker) {
+    const section = extractMarkedSection(content, startMarker, endMarker);
     if (section === null)
         return content;
     return `${content.slice(0, content.indexOf(section)).trimEnd()}${content.slice(content.indexOf(section) + section.length).trimStart() ? "\n\n" : ""}${content.slice(content.indexOf(section) + section.length).trimStart()}`;

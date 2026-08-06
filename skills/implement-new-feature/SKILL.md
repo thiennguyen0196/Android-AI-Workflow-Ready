@@ -12,4 +12,4 @@ description: Implement a new Android feature using an adopted repository's exist
 5. Implement through the main agent. Preserve unrelated code and generated files.
 6. Add or update the smallest useful tests and documentation justified by changed behavior.
 7. Run `node scripts/verify-ai-change.mjs`; request unavailable device/emulator checks instead of claiming they ran.
-8. Ask `android-reviewer` for a focused review when the change is non-trivial. Report behavior, files, verification, and residual risk.
+8. Ask `critic-reviewer` for a focused review when that repository agent is selected and the change is non-trivial. Report behavior, files, verification, and residual risk.
