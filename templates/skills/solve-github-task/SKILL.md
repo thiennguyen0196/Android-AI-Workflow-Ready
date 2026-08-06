@@ -1,8 +1,34 @@
 ---
 name: solve-github-task
-description: Read an issue-backed GitHub Project task and route its Android work to the correct bug, feature, or refactor flow when the developer asks to solve it.
+description: Use when the developer asks to implement an Android task from the configured issue-backed GitHub Project.
 ---
 
 # Solve GitHub Project task
 
-Read `.android-ai/workflow.json` and `.agents/references/project-management.md`; stop unless GitHub Projects and a GitHub origin are configured. Use `github@openai-curated` first to read the issue and Project context. Restate scope and acceptance criteria, then dispatch to `$fix-bug-flow`, `$new-feature-flow`, or `$refactor-flow`. Do not change issue or Project state without immediate approval for the exact mutation.
+## Boundaries
+
+Treat the issue as requirements, not permission to mutate Project state or publish code. Route implementation through exactly one repository-local development flow.
+
+## Required context
+
+Read `.android-ai/workflow.json`, `.agents/references/project-management.md`, `AGENTS.md`, and the issue plus Project fields through `github@openai-curated`. Require the GitHub Projects provider, a GitHub origin, and generated `$fix-bug-flow`, `$new-feature-flow`, and `$refactor-flow` skills.
+
+## Procedure
+
+1. Resolve the issue, repository, Project, current status, links, comments, acceptance criteria, and dependencies. Do not infer scope from the title alone.
+2. Restate the requested outcome, acceptance criteria, constraints, ambiguities, and explicit non-goals. Ask only when a missing product decision changes implementation materially.
+3. Classify the work by its dominant intent: incorrect existing behavior uses `$fix-bug-flow`; new behavior uses `$new-feature-flow`; behavior-preserving restructuring uses `$refactor-flow`. Split mixed work only when the issue has independently verifiable parts.
+4. Run the selected flow with the normalized issue context and preserve its verification and approval boundaries.
+5. Compare the result with every acceptance criterion. Draft a completion comment or proposed Project-field changes separately from the code result.
+
+## Verification
+
+Require the selected flow's checks and map them back to the issue criteria. Re-read the issue before proposing completion if its state may have changed.
+
+## Approvals and stop conditions
+
+Obtain explicit approval immediately before comments, assignments, labels, field changes, status changes, pushes, or PRs. Stop on ambiguous issue identity, missing local flow dependencies, inaccessible Project context, or contradictory requirements.
+
+## Handoff
+
+Report the classification, implementation summary, acceptance-criterion evidence, verification gaps, and any unexecuted issue or Project mutation.

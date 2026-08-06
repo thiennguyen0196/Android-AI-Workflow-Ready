@@ -15,6 +15,7 @@ export const SKILL_NAMES = [
 export const AGENT_NAMES = ["repo-explorer", "critic-reviewer", "test-writer", "android-architect", "api-compat-checker"];
 export const CORE_SKILLS = ["fix-bug-flow", "new-feature-flow", "refactor-flow", "team-review"];
 export const CORE_AGENTS = ["repo-explorer", "critic-reviewer", "test-writer"];
+const DEVELOPMENT_FLOW_SKILLS = ["fix-bug-flow", "new-feature-flow", "refactor-flow"];
 export function defaultProfile(model) {
     return profileFor(model, {
         provider: "none",
@@ -90,10 +91,13 @@ export function validateProfile(profile, model) {
         errors.push(`${githubTaskSkills.join(", ")} require a GitHub remote.`);
     if (skills.has("create-pr") && !model.git.hasGithubRemote)
         errors.push("create-pr requires a GitHub remote.");
-    if (skills.has("todo-scan") && provider === "none")
-        errors.push("todo-scan requires JIRA or GitHub Projects configuration.");
     if (skills.has("release") && !hasReleaseEvidence(model))
         errors.push("release requires local release-tag or release-branch evidence.");
+    for (const solver of ["solve-jira", "solve-github-task"].filter((name) => skills.has(name))) {
+        const missing = DEVELOPMENT_FLOW_SKILLS.filter((name) => !skills.has(name));
+        if (missing.length)
+            errors.push(`${solver} requires repository-local development flows: ${missing.join(", ")}.`);
+    }
     if (profile.projectManagement.jiraTokenEnvironmentVariable && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(profile.projectManagement.jiraTokenEnvironmentVariable))
         errors.push("JIRA token environment-variable name is invalid.");
     const normalizedProfile = profileFor(model, {

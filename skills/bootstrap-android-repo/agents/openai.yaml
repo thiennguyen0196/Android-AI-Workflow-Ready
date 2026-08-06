@@ -1,4 +1,4 @@
 interface:
   display_name: "Bootstrap Android Repo"
   short_description: "Adopt an Android repository for Codex"
-  default_prompt: "Use $bootstrap-android-repo to scan and adopt this Android repository safely."
+  default_prompt: "Use $bootstrap-android-repo to scan this Android repository, ask me which workflows and agents to adopt and for any required project board, then preview the selected setup."

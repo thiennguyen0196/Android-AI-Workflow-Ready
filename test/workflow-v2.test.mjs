@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyChangePlan, buildChangePlan, buildUninstallPlan } from "../dist/lifecycle.js";
-import { defaultProfile, normalizeProfile, profileFor, validateProfile } from "../dist/profile.js";
+import { defaultProfile, normalizeProfile, profileFor, SKILL_NAMES, validateProfile } from "../dist/profile.js";
 import { defaultConfig } from "../dist/render.js";
 import { scanRepository } from "../dist/scanner.js";
 
@@ -95,7 +95,7 @@ test("convention plugin aliases and type-safe project accessors model Android mo
   }
 });
 
-test("profiles enforce provider, GitHub origin, release evidence, and team-review dependencies", () => {
+test("profiles enforce provider, solver-flow, GitHub origin, release evidence, and team-review dependencies", () => {
   const root = fixture();
   try {
     const model = scanRepository(root, defaultConfig());
@@ -112,6 +112,17 @@ test("profiles enforce provider, GitHub origin, release evidence, and team-revie
     assert.match(validateProfile(reviewMismatch, model).join("\n"), /test-writer/);
     const releaseMismatch = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["release"], agents: [], gitStrategy: "facts-only" });
     assert.match(validateProfile(releaseMismatch, model).join("\n"), /release-tag or release-branch evidence/);
+    for (const [solver, provider, boardUrl, projectKey] of [
+      ["solve-jira", "jira", "https://example.atlassian.net/projects/MOB", "MOB"],
+      ["solve-github-task", "github-projects", "https://github.com/orgs/example/projects/1", null],
+    ]) {
+      const solverMismatch = profileFor(model, { provider, boardUrl, projectKey, skills: [solver], agents: [], gitStrategy: "facts-only" });
+      assert.match(validateProfile(solverMismatch, model).join("\n"), new RegExp(`${solver} requires repository-local development flows: fix-bug-flow, new-feature-flow, refactor-flow`));
+    }
+    const standaloneTodoScan = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["todo-scan"], agents: [], gitStrategy: "facts-only" });
+    assert.deepEqual(validateProfile(standaloneTodoScan, model), []);
+    const noAgentFlows = profileFor(model, { provider: "none", boardUrl: null, projectKey: null, skills: ["fix-bug-flow", "new-feature-flow", "refactor-flow"], agents: [], gitStrategy: "facts-only" });
+    assert.deepEqual(validateProfile(noAgentFlows, model), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -126,14 +137,20 @@ test("generation contains only selected skills and agents and accepted git rules
       provider: "github-projects",
       boardUrl: "https://github.com/orgs/example/projects/1",
       projectKey: null,
-      skills: ["create-github-task", "solve-github-task", "team-review"],
+      skills: ["create-github-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "solve-github-task", "team-review"],
       agents: ["critic-reviewer", "test-writer"],
       gitStrategy: "accepted",
     });
     const plan = buildChangePlan(root, model, defaultConfig(), profile);
     assert.deepEqual(plan.conflicts, []);
     applyChangePlan(root, plan);
-    assert.deepEqual(readdirSync(resolve(root, ".agents/skills")).sort(), ["create-github-task", "solve-github-task", "team-review"]);
+    assert.deepEqual(readdirSync(resolve(root, ".agents/skills")).sort(), ["create-github-task", "fix-bug-flow", "new-feature-flow", "refactor-flow", "solve-github-task", "team-review"]);
+    for (const name of profile.selectedSkills) {
+      const content = readFileSync(resolve(root, `.agents/skills/${name}/SKILL.md`), "utf8");
+      for (const reference of [...content.matchAll(/\$([a-z][a-z0-9-]+)/g)].map((match) => match[1])) {
+        assert.equal(existsSync(resolve(root, `.agents/skills/${reference}/SKILL.md`)), true, `${name} references missing ${reference}`);
+      }
+    }
     assert.deepEqual(readdirSync(resolve(root, ".codex/agents")).sort(), ["critic-reviewer.toml", "test-writer.toml"]);
     assert.match(readFileSync(resolve(root, ".codex/agents/test-writer.toml"), "utf8"), /sandbox_mode = "workspace-write"[\s\S]*src\/test/);
     assert.match(readFileSync(resolve(root, ".codex/agents/critic-reviewer.toml"), "utf8"), /sandbox_mode = "read-only"/);
@@ -257,7 +274,7 @@ test("CLI supports safe defaults, explicit configuration, update --configure, an
     const reused = spawnSync(process.execPath, [cli, "update", "--dry-run", "--no-ai"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
     assert.equal(reused.status, 0, reused.stderr);
     assert.match(reused.stdout, /No repository file changes/);
-    const configured = spawnSync(process.execPath, [cli, "update", "--configure", "--dry-run", "--no-ai", "--project-management", "jira", "--board-url", "https://example.atlassian.net/projects/MOB", "--project-key", "mob", "--skills", "create-jira,solve-jira", "--agents", "repo-explorer", "--git-strategy", "accept"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    const configured = spawnSync(process.execPath, [cli, "update", "--configure", "--dry-run", "--no-ai", "--project-management", "jira", "--board-url", "https://example.atlassian.net/projects/MOB", "--project-key", "mob", "--skills", "create-jira,fix-bug-flow,new-feature-flow,refactor-flow,solve-jira", "--agents", "repo-explorer", "--git-strategy", "accept"], { cwd: root, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
     assert.equal(configured.status, 0, configured.stderr);
     assert.match(configured.stdout, /"provider": "jira"/);
     assert.match(configured.stdout, /"projectKey": "MOB"/);
@@ -267,10 +284,62 @@ test("CLI supports safe defaults, explicit configuration, update --configure, an
   }
 });
 
+test("bootstrap skill owns guided non-TTY selection and preserves deterministic preview", () => {
+  const skill = readFileSync(resolve(here, "../skills/bootstrap-android-repo/SKILL.md"), "utf8");
+  const prompt = readFileSync(resolve(here, "../skills/bootstrap-android-repo/agents/openai.yaml"), "utf8");
+
+  assert.doesNotMatch(skill, /Let interactive setup collect/i);
+  assert.match(skill, /Do not rely on the CLI questionnaire[\s\S]*Own every choice in this conversation/i);
+  assert.match(skill, /choose skills, including `none`[\s\S]*never pre-approve/i);
+  assert.match(skill, /solve-jira[\s\S]*solve-github-task[\s\S]*includes all three development flows/i);
+  assert.match(skill, /team-review[\s\S]*includes `critic-reviewer` and `test-writer`/i);
+  assert.match(skill, /create-pr[\s\S]*GitHub task skills only when a GitHub remote was observed/i);
+  assert.match(skill, /Do not combine JIRA and GitHub task skills/i);
+  assert.match(skill, /For `create-jira` or `solve-jira`[\s\S]*JIRA board URL and project key/i);
+  assert.match(skill, /For `create-github-task` or `solve-github-task`[\s\S]*issue-backed GitHub Project URL/i);
+  assert.match(skill, /Without those create\/solve task skills[\s\S]*provider `none`[\s\S]*do not ask for a board URL or project key/i);
+  assert.match(skill, /todo-scan[\s\S]*works without a provider[\s\S]*matching provider creation skill/i);
+  for (const flag of ["--project-management", "--board-url", "--project-key", "--skills", "--agents", "--git-strategy", "--dry-run", "--no-ai"]) assert.match(skill, new RegExp(flag));
+  assert.match(skill, /ordinary `update`[\s\S]*Reuse `.android-ai\/workflow.json` without another questionnaire/i);
+  assert.match(skill, /update --configure[\s\S]*developer-selected profile/i);
+  assert.match(skill, /exact same command, removing only `--dry-run` and adding `--yes`[\s\S]*every workflow flag identical/i);
+  assert.match(skill, /Never put `--yes` on discovery or preview commands/i);
+  assert.match(prompt, /ask me which workflows and agents to adopt[\s\S]*required project board[\s\S]*preview the selected setup/i);
+});
+
 test("generic package templates contain no source-project domain identifiers", () => {
   const templates = resolve(here, "../templates");
   const content = filesUnder(templates).map((path) => readFileSync(path, "utf8")).join("\n");
   for (const forbidden of ["Yorkie", "RTCOLLABPLATFORM", "CRDT", "Client", "Document"]) assert.doesNotMatch(content, new RegExp(`\\b${forbidden}\\b`, "i"));
+});
+
+test("adopted skill templates are self-contained, substantive, and locally composable", () => {
+  const skillRoot = resolve(here, "../templates/skills");
+  const headings = ["Boundaries", "Required context", "Procedure", "Verification", "Approvals and stop conditions", "Handoff"];
+  const forbidden = [/\$fix-bug(?![a-z0-9-])/, /\$implement-new-feature(?![a-z0-9-])/, /\$refactor-code(?![a-z0-9-])/, /installed plugin skill/i, /(?:^|[\s`])(?:\.\/)?skills\/(?:fix-bug|implement-new-feature|refactor-code)/m];
+  const behaviorContracts = {
+    "fix-bug-flow": /root-cause hypothesis[\s\S]*regression test[\s\S]*smallest repository-native production fix/i,
+    "new-feature-flow": /acceptance criteria[\s\S]*test boundary[\s\S]*existing UI, state, domain, and data patterns/i,
+    "refactor-flow": /invariants[\s\S]*green targeted baseline[\s\S]*behavior/i,
+    "solve-github-task": /Classify[\s\S]*\$fix-bug-flow[\s\S]*\$new-feature-flow[\s\S]*\$refactor-flow/i,
+    "solve-jira": /Classify[\s\S]*\$fix-bug-flow[\s\S]*\$new-feature-flow[\s\S]*\$refactor-flow/i,
+    "team-review": /severity[\s\S]*test-writer[\s\S]*ready with fixes/i,
+    "todo-scan": /Group duplicates[\s\S]*task drafts[\s\S]*explicit approval/i,
+    release: /full configured verification[\s\S]*external mutation[\s\S]*explicit approval/i,
+    "create-pr": /stage only approved paths[\s\S]*push[\s\S]*PR URL/i,
+  };
+
+  for (const name of SKILL_NAMES) {
+    const content = readFileSync(resolve(skillRoot, name, "SKILL.md"), "utf8");
+    assert.match(content, new RegExp(`^---\\nname: ${name}\\ndescription: Use when .+\\n---`, "m"));
+    for (const heading of headings) assert.match(content, new RegExp(`^## ${heading}$`, "m"), `${name} is missing ${heading}`);
+    assert.ok(content.split(/\s+/).length >= 150, `${name} must contain substantive execution guidance`);
+    for (const pattern of forbidden) assert.doesNotMatch(content, pattern, `${name} depends on a plugin-level primitive`);
+    for (const reference of [...content.matchAll(/\$([a-z][a-z0-9-]+)/g)].map((match) => match[1])) {
+      assert.ok(SKILL_NAMES.includes(reference), `${name} references unknown repository skill ${reference}`);
+    }
+    if (behaviorContracts[name]) assert.match(content, behaviorContracts[name], `${name} is missing its core behavior contract`);
+  }
 });
 
 function fixture(name = "compose-kts") {

@@ -1,8 +1,34 @@
 ---
 name: android-cli
-description: Use Android SDK command-line tools and connected devices for repository-scoped diagnostics when the developer asks for device, emulator, adb, logcat, package, activity, or instrumentation work.
+description: Use when Android work requires adb, emulator, logcat, package, activity, instrumentation, or connected-device diagnostics.
 ---
 
 # Android CLI
 
-Read `AGENTS.md` and `docs/references/build-and-test.md`. Confirm the requested device or emulator target before changing state. Prefer repository Gradle tasks for builds and tests, and use installed Android SDK tools only when needed. Show destructive device operations before asking for approval. Never claim a device check ran when no suitable device was available.
+## Boundaries
+
+Use repository Gradle tasks for builds and tests. Use Android SDK tools only for device or emulator work that Gradle cannot perform. Never guess a target when more than one device is available.
+
+## Required context
+
+Read `AGENTS.md` and `docs/references/build-and-test.md`. Identify the requested package, activity, test, device state, and repository-proven command. Check that the required SDK tool is installed before relying on it.
+
+## Procedure
+
+1. List targets with `adb devices -l` or `emulator -list-avds`. Confirm the serial or AVD when the request does not identify one unambiguously.
+2. Build or install through the repository wrapper and observed task names. Do not invent variants.
+3. Scope every adb command with `-s <serial>` when multiple targets exist. Prefer non-mutating inspection such as filtered `logcat`, `dumpsys`, package queries, and instrumentation status.
+4. Redact tokens, account data, device identifiers, and unrelated application logs. Capture the smallest time window and filter that can answer the question.
+5. For instrumentation, record the exact runner, class or package filter, target, and result.
+
+## Verification
+
+Re-run the narrow observation that proves the requested state or behavior. A build alone does not prove device behavior, and an unavailable device is a verification gap rather than a pass.
+
+## Approvals and stop conditions
+
+Show the exact target and command before uninstalling, clearing data, granting or revoking permissions, rebooting, wiping an emulator, or changing device state. Stop on an offline or unauthorized target, ambiguous package, missing SDK tool, or mismatched build variant.
+
+## Handoff
+
+Report the target, commands run, observations, verification result, and any device or emulator checks that remain unavailable.

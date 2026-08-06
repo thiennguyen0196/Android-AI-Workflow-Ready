@@ -11,7 +11,9 @@ codex plugin marketplace add thiennguyen0196/Android-AI-Workflow-Ready
 codex plugin add android-ai-workflow@android-ai-workflow
 ```
 
-Then, from the Android repository to adopt:
+Then ask Codex to adopt the current Android repository with `$bootstrap-android-repo`. The plugin scans first, presents recommendations, and requires the developer to select skills, agents, and git guidance. It asks for a JIRA board and project key or an issue-backed GitHub Project URL only when the selected create/solve task skills require them. Recommendations are never treated as approval.
+
+For direct terminal use:
 
 ```bash
 npx @thiennguyen0196/android-ai-workflow@latest init --target codex
@@ -19,7 +21,7 @@ npx @thiennguyen0196/android-ai-workflow@latest init --target codex
 
 `init` can also propose marketplace/plugin registration when the plugin is not installed. All global and repository changes appear before the approval prompt.
 
-Interactive initialization scans first, then asks for project management, the board, repository skills, specialist agents, and whether the local-history proposal should become normative guidance. No network fetch or build runs during discovery.
+Interactive terminal initialization uses the CLI questionnaire. Plugin-guided adoption owns the same decisions in conversation because tool-launched commands may be non-interactive. No network fetch or build runs during discovery.
 
 ## Preview, update, validate, and remove
 
@@ -33,7 +35,7 @@ npx @thiennguyen0196/android-ai-workflow@latest uninstall --dry-run
 
 The optional Codex analysis pass receives only redacted, bounded repository evidence and runs in a read-only ephemeral session. `--no-ai` keeps adoption fully deterministic. `--yes` approves the displayed setup only; it never approves a push, PR, issue, or GitHub Project write.
 
-Non-interactive initialization uses safe defaults: no project-management provider, facts-only git guidance, the three development flows plus team review, and the `repo-explorer`, `critic-reviewer`, and `test-writer` agents. `create-pr` is added only when a GitHub remote is observed.
+Bare non-interactive CLI initialization remains automation-friendly and uses safe defaults: no project-management provider, facts-only git guidance, the three development flows plus team review, and the `repo-explorer`, `critic-reviewer`, and `test-writer` agents. `create-pr` is added only when a GitHub remote is observed. The guided plugin always passes the developer's choices explicitly instead.
 
 Workflow choices can be supplied explicitly:
 
@@ -47,7 +49,7 @@ android-ai init --yes --no-ai \
   --git-strategy facts-only
 ```
 
-Valid providers are `jira`, `github-projects`, and `none`. Use `none` as the value for `--skills` or `--agents` to generate no repository-local entries. Incompatible combinations fail before files are changed; for example, JIRA skills require JIRA configuration, GitHub task skills require an issue-backed GitHub Project and GitHub origin, and `team-review` requires both review agents.
+Valid providers are `jira`, `github-projects`, and `none`. Use `none` as the value for `--skills` or `--agents` to generate no repository-local entries. Incompatible combinations fail before files are changed; for example, JIRA skills require JIRA configuration, GitHub task skills require an issue-backed GitHub Project and GitHub origin, either task-solving skill requires all three development flows, and `team-review` requires both review agents.
 
 ## Generated repository layer
 
@@ -81,7 +83,25 @@ External setup and shared plugin actions (connector steps are guidance only):
 
 ## Project management, skills, and agents
 
-The generated workflow profile is `.android-ai/workflow.json`. `update` reuses it; `update --configure` asks again. Available repository skills are `android-cli`, `create-jira`, `create-github-task`, `create-pr`, `fix-bug-flow`, `new-feature-flow`, `refactor-flow`, `release`, `solve-jira`, `solve-github-task`, `team-review`, and `todo-scan`. The three development flows stay thin and delegate implementation to the plugin's existing bug, feature, and refactor primitives.
+The generated workflow profile is `.android-ai/workflow.json`. Ordinary `update` reuses it. Interactive terminal `update --configure` uses the CLI questionnaire; plugin-guided reconfiguration repeats the conversational selection and passes every choice as a flag. Available repository skills are `android-cli`, `create-jira`, `create-github-task`, `create-pr`, `fix-bug-flow`, `new-feature-flow`, `refactor-flow`, `release`, `solve-jira`, `solve-github-task`, `team-review`, and `todo-scan`.
+
+Adopted skills contain their execution guidance directly and do not depend on the shared plugin's `fix-bug`, `implement-new-feature`, or `refactor-code` skills. Their local composition is:
+
+```text
+solve-jira / solve-github-task
+└── fix-bug-flow | new-feature-flow | refactor-flow
+    ├── team-review       optional when selected
+    └── create-pr         only on an explicit publication request
+
+todo-scan
+└── create-jira | create-github-task
+    optional; without one, the scan stops after producing drafts
+
+android-cli / release
+└── standalone specialist workflows
+```
+
+The plugin-level skills under the installed plugin remain available before adoption and for direct tasks. Repository-local skills under `.agents/skills` are the self-contained workflow used after adoption.
 
 Available agents are `repo-explorer`, `critic-reviewer`, `test-writer`, `android-architect`, and `api-compat-checker`. All are read-only except `test-writer`, whose instructions limit writes to existing test source sets and require handing the patch back to the main agent.
 
