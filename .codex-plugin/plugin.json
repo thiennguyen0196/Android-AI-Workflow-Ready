@@ -1,6 +1,6 @@
 {
   "name": "android-ai-workflow",
-  "version": "0.3.0+codex.20260806221809",
+  "version": "0.3.1+codex.20260807041048",
   "description": "Adopt existing Android repositories into a safe, evidence-based Codex workflow.",
   "author": {
     "name": "thiennguyen0196",

@@ -5,13 +5,17 @@ description: Use when the developer explicitly asks to commit, push, publish, or
 
 # Create pull request
 
+## Speed choice
+
+Before substantive work in a top-level invocation, ask the developer to choose `Fast` or `Standard`. Explain that native Fast mode runs supported models about 1.5x faster at higher credit consumption; Standard uses normal speed and credits. Ask them to set the app speed control or run `/fast on` or `/fast off`, then wait for confirmation. If a parent workflow already supplied a confirmed choice, inherit it and do not ask again. Do not remap role models: keep Sol for planning/review and Terra for implementation/exploration.
+
 ## Boundaries
 
-Do not publish merely because implementation is complete. Include only intentional files, preserve the approved tracked plan, and never absorb unrelated working-tree changes or rewrite published history automatically.
+Do not publish merely because implementation is complete. Include only intentional files, preserve any saved approved plan, and never absorb unrelated working-tree changes or rewrite published history automatically.
 
 ## Required context
 
-Read `AGENTS.md`, `.agents/references/git-strategy.md`, the tracked approved plan, current branch/status/diff, remote, existing PR state, and base-to-head commits. Discover templates case-insensitively at root `PULL_REQUEST_TEMPLATE.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md`, and all `.md` files under `.github/pull_request_template/`.
+Read `AGENTS.md`, `.agents/references/git-strategy.md`, the saved approved plan when one exists or the available approved task requirements, current branch/status/diff, remote, existing PR state, and base-to-head commits. Discover templates case-insensitively at root `PULL_REQUEST_TEMPLATE.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md`, and all `.md` files under `.github/pull_request_template/`.
 
 ## Procedure
 

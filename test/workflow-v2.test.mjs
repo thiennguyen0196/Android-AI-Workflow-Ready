@@ -163,7 +163,10 @@ test("generation contains only selected skills and agents and accepted git rules
     assert.deepEqual(readdirSync(resolve(root, ".codex/agents")).sort(), ["android-implementer.toml", "android-planner.toml", "critic-reviewer.toml", "test-writer.toml"]);
     assert.match(readFileSync(resolve(root, ".codex/agents/test-writer.toml"), "utf8"), /sandbox_mode = "workspace-write"[\s\S]*src\/test/);
     assert.match(readFileSync(resolve(root, ".codex/agents/critic-reviewer.toml"), "utf8"), /sandbox_mode = "read-only"/);
-    assert.match(readFileSync(resolve(root, "AGENTS.md"), "utf8"), /confirmed topic-base, branch, ticket, commit, PR-base, template, merge, and release rules/);
+    const agents = readFileSync(resolve(root, "AGENTS.md"), "utf8");
+    assert.match(agents, /confirmed topic-base, branch, ticket, commit, PR-base, template, merge, and release rules/);
+    assert.match(agents, /top-level skill[\s\S]*`Fast` or `Standard`[\s\S]*nested skills inherit/);
+    assert.match(agents, /Status: Draft[\s\S]*if declined, keep the plan in chat and create no file[\s\S]*mark a saved plan `Status: Approved`/i);
     assert.equal(existsSync(resolve(root, ".agents/references/release.md")), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -245,26 +248,27 @@ test("generated agents pin models, effort, sandbox, contracts, and write boundar
       assert.match(content, /Scope limits:|Write boundary:/);
       assert.match(content, /Stop/i);
     }
-    assert.match(readFileSync(resolve(root, ".codex/agents/android-implementer.toml"), "utf8"), /only the verbatim developer-approved execution plan[\s\S]*Plan Delta/);
+    assert.match(readFileSync(resolve(root, ".codex/agents/android-implementer.toml"), "utf8"), /developer-approved execution plan from chat or a `Status: Approved` file[\s\S]*Plan Delta/);
     assert.match(readFileSync(resolve(root, ".codex/agents/test-writer.toml"), "utf8"), /edit only existing test source sets[\s\S]*Never edit production code/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("developer-owned tracked plans survive update and uninstall", () => {
+test("developer-owned optional plans survive update and uninstall", () => {
   const root = fixture();
   try {
     applyChangePlan(root, buildChangePlan(root, scanRepository(root, defaultConfig()), defaultConfig()));
     const planPath = resolve(root, "docs/ai/plans/2026-08-07-APP-123-profile.md");
     mkdirSync(dirname(planPath), { recursive: true });
-    writeFileSync(planPath, "# Approved plan\n\nTDD: opt-in, not selected.\n");
+    writeFileSync(planPath, "# Profile plan\n\nStatus: Draft\n");
     const manifest = JSON.parse(readFileSync(resolve(root, ".android-ai/manifest.json"), "utf8"));
     assert.equal(manifest.files["docs/ai/plans/2026-08-07-APP-123-profile.md"], undefined);
     applyChangePlan(root, buildChangePlan(root, scanRepository(root, defaultConfig()), defaultConfig()));
-    assert.equal(readFileSync(planPath, "utf8"), "# Approved plan\n\nTDD: opt-in, not selected.\n");
+    assert.equal(readFileSync(planPath, "utf8"), "# Profile plan\n\nStatus: Draft\n");
+    writeFileSync(planPath, "# Profile plan\n\nStatus: Approved\n");
     applyChangePlan(root, buildUninstallPlan(root));
-    assert.equal(readFileSync(planPath, "utf8"), "# Approved plan\n\nTDD: opt-in, not selected.\n");
+    assert.equal(readFileSync(planPath, "utf8"), "# Profile plan\n\nStatus: Approved\n");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -423,12 +427,24 @@ test("generic package templates contain no source-project domain identifiers", (
   for (const forbidden of ["Yorkie", "RTCOLLABPLATFORM", "CRDT", "Client", "Document"]) assert.doesNotMatch(content, new RegExp(`\\b${forbidden}\\b`, "i"));
 });
 
+test("every plugin and repository skill gates top-level work on native speed", () => {
+  for (const skillRoot of [resolve(here, "../skills"), resolve(here, "../templates/skills")]) {
+    for (const name of readdirSync(skillRoot)) {
+      const path = resolve(skillRoot, name, "SKILL.md");
+      if (!existsSync(path)) continue;
+      const content = readFileSync(path, "utf8");
+      assert.match(content, /^## Speed choice$/m, `${path} is missing the speed choice`);
+      assert.match(content, /top-level invocation[\s\S]*`Fast` or `Standard`[\s\S]*1\.5x faster[\s\S]*higher credit consumption[\s\S]*`\/fast on`[\s\S]*`\/fast off`[\s\S]*parent workflow[\s\S]*inherit it and do not ask again[\s\S]*Sol[\s\S]*Terra/i, `${path} has an incomplete speed contract`);
+    }
+  }
+});
+
 test("adopted skill templates are self-contained, substantive, and locally composable", () => {
   const skillRoot = resolve(here, "../templates/skills");
   const headings = ["Boundaries", "Required context", "Procedure", "Verification", "Approvals and stop conditions", "Handoff"];
   const forbidden = [/\$fix-bug(?![a-z0-9-])/, /\$implement-new-feature(?![a-z0-9-])/, /\$refactor-code(?![a-z0-9-])/, /installed plugin skill/i, /(?:^|[\s`])(?:\.\/)?skills\/(?:fix-bug|implement-new-feature|refactor-code)/m];
   const behaviorContracts = {
-    "brainstorm-android-task": /explicit acceptance criteria[\s\S]*Android corner cases[\s\S]*android-planner[\s\S]*explicit developer approval/i,
+    "brainstorm-android-task": /explicit acceptance criteria[\s\S]*highest-impact questions per round[\s\S]*Mermaid[\s\S]*android-planner[\s\S]*explicit plan approval/i,
     "fix-bug-flow": /root-cause hypothesis[\s\S]*android-planner[\s\S]*regression[\s\S]*freshly runs/i,
     "new-feature-flow": /acceptance criteria[\s\S]*android-planner[\s\S]*android-implementer[\s\S]*fresh targeted checks/i,
     "refactor-flow": /invariants[\s\S]*green targeted baseline[\s\S]*android-planner[\s\S]*preserved invariants/i,
@@ -456,18 +472,22 @@ test("adopted skill templates are self-contained, substantive, and locally compo
 test("development and PR skills encode approval, drift, TDD, corner-case, and fresh-evidence gates", () => {
   const skillRoot = resolve(here, "../templates/skills");
   const brainstorm = readFileSync(resolve(skillRoot, "brainstorm-android-task/SKILL.md"), "utf8");
-  for (const cornerCase of ["process recreation", "deep links", "coroutine cancellation", "offline/retry/idempotency", "state restoration", "permissions", "accessibility", "localization", "privacy/security", "persistence/schema compatibility", "performance", "build variants", "public API impact"]) {
+  for (const cornerCase of ["process recreation", "deep links", "coroutine cancellation", "offline", "retry", "state restoration", "permission", "accessibility", "localization", "privacy/security", "persistence/schema compatibility", "performance", "build variants", "public API"]) {
     assert.match(brainstorm, new RegExp(cornerCase.replace("/", "\\/"), "i"));
   }
-  assert.match(brainstorm, /acceptance criterion[\s\S]*automated test or explicit manual\/device check/i);
-  assert.match(brainstorm, /Display the plan verbatim without mutation and wait for explicit developer approval/i);
+  assert.match(brainstorm, /ask only 1[–-]3 highest-impact questions per round[\s\S]*summarize each answer[\s\S]*back-and-forth/i);
+  assert.match(brainstorm, /Requirements are ready only when[\s\S]*automated test or explicit manual\/device check/i);
+  assert.match(brainstorm, /smallest useful Mermaid[\s\S]*ask the developer to validate/i);
+  assert.match(brainstorm, /draft a comment[\s\S]*exact comment[\s\S]*explicit approval before posting[\s\S]*Post only a comment[\s\S]*never edit the description, fields, assignments, or status[\s\S]*Read it back/i);
+  assert.match(brainstorm, /Status: Draft[\s\S]*Status: Approved[\s\S]*To resume[\s\S]*material drift[\s\S]*set the plan to `Draft`/i);
+  assert.match(brainstorm, /If declined, keep it in chat and create no plan file/i);
 
   for (const name of ["new-feature-flow", "fix-bug-flow", "refactor-flow"]) {
     const content = readFileSync(resolve(skillRoot, `${name}/SKILL.md`), "utf8");
-    assert.match(content, /copies the plan verbatim to `docs\/ai\/plans\/YYYY-MM-DD-<task-id>-<slug>\.md`/i);
+    assert.match(content, /`Status: Approved` plan file[\s\S]*approved chat plan/i);
     assert.match(content, /TDD (?:is|was) selected[\s\S]*red-to-green evidence/i);
     assert.match(content, /material plan drift|material drift/i);
-    assert.match(content, /renewed approval[\s\S]*update(?:d)? the (?:tracked )?plan/i);
+    assert.match(content, /renewed approval[\s\S]*saved plan to `Draft`[\s\S]*chat plan/i);
     assert.match(content, /main agent inspects the (?:full|complete) diff[\s\S]*fresh/i);
     assert.match(content, /node scripts\/verify-ai-change\.mjs/);
   }

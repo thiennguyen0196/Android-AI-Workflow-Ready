@@ -1,4 +1,4 @@
-# Android AI Workflow v0.3.0
+# Android AI Workflow v0.3.1
 
 A Codex-first plugin and CLI that adopts an existing Android repository without imposing a new architecture or silently replacing developer configuration.
 
@@ -90,8 +90,8 @@ Adopted skills contain their execution guidance directly and do not depend on th
 ```text
 solve-jira / solve-github-task
 └── fix-bug-flow | new-feature-flow | refactor-flow
-    ├── brainstorm-android-task → android-planner → developer approval
-    ├── tracked plan + branch → android-implementer / test-writer
+    ├── iterative brainstorm + diagram → android-planner → developer approval
+    ├── optional Draft/Approved plan + branch → android-implementer / test-writer
     ├── team-review → main-agent fresh verification
     └── create-pr only on an explicit publication request
 
@@ -105,7 +105,11 @@ android-cli / release
 
 The plugin-level skills under the installed plugin remain available before adoption and for direct tasks. Repository-local skills under `.agents/skills` are the self-contained workflow used after adoption.
 
-Every feature, bug fix, and refactor follows `ticket/context analysis → Sol plan → developer approval → tracked plan + branch → Terra implementation → Sol review → fresh verification`. Approved plans are copied verbatim to `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md`; they are developer-owned, tracked in the PR, and survive workflow update or uninstall. TDD is opt-in and recorded in the plan. Selected TDD requires observed red-to-green evidence; otherwise the workflow still adds the smallest useful coverage.
+Every top-level skill asks the developer to choose native `Fast` or `Standard` speed before substantive work. Fast mode runs supported models about 1.5x faster at higher credit consumption; nested skills inherit the confirmed choice. Speed never remaps roles: planning and review remain on Sol while implementation, tests, and exploration remain on Terra.
+
+Every feature, bug fix, and refactor follows `ticket/context analysis → iterative clarification → diagram when complex → Sol plan → developer approval → optional plan + branch → Terra implementation → Sol review → fresh verification`. Brainstorming asks 1–3 high-impact questions per round until acceptance criteria and applicable corner cases are decision-complete. With approval it posts the refined requirements as a GitHub/JIRA comment only; it never rewrites the description, fields, or status.
+
+Developers may save `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md` as `Status: Draft` for review and later mark it `Approved`. Resuming refreshes repository and ticket evidence; material drift returns a saved plan to Draft. Declining persistence keeps the approved plan in chat and creates no file. Saved plans are developer-owned, may be tracked in the PR, and survive workflow update or uninstall. TDD is opt-in and recorded in the plan or chat. Selected TDD requires observed red-to-green evidence; otherwise the workflow still adds the smallest useful coverage.
 
 | Agent | Model / effort | Access | Use |
 | --- | --- | --- | --- |
@@ -135,8 +139,8 @@ The managed `.codex/config.toml` section enables project hooks and invokes `.cod
 - Claims are status-labeled as observed, inferred, recommended, or unknown with evidence IDs.
 - Existing unowned file collisions stop as conflicts, even with `--yes`.
 - Updates replace only unchanged managed content and preserve all content outside the managed sections in `AGENTS.md` and `.codex/config.toml`.
-- v0.3.0 accepts older supported manifests for update and uninstall. Obsolete managed agents or skills are deleted only when their hashes still match; modified stale files are preserved with warnings.
-- Developer-owned tracked plans under `docs/ai/plans/` are never added to workflow ownership and survive update or uninstall.
+- v0.3.1 accepts older supported manifests for update and uninstall. Obsolete managed agents or skills are deleted only when their hashes still match; modified stale files are preserved with warnings.
+- Developer-owned saved plans under `docs/ai/plans/` are never added to workflow ownership and survive update or uninstall.
 - Uninstall removes only unchanged owned files or unchanged managed sections.
 - Hook scripts are local, deterministic, time-bounded, and inactive outside adopted repositories.
 

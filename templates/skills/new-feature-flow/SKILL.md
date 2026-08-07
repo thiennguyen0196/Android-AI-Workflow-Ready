@@ -5,6 +5,10 @@ description: Use when adding a new Android screen, flow, behavior, integration, 
 
 # New feature flow
 
+## Speed choice
+
+Before substantive work in a top-level invocation, ask the developer to choose `Fast` or `Standard`. Explain that native Fast mode runs supported models about 1.5x faster at higher credit consumption; Standard uses normal speed and credits. Ask them to set the app speed control or run `/fast on` or `/fast off`, then wait for confirmation. If a parent workflow already supplied a confirmed choice, inherit it and do not ask again. Do not remap role models: keep Sol for planning/review and Terra for implementation/exploration.
+
 ## Boundaries
 
 Implement only approved behavior and acceptance criteria. Do not begin with code, create a branch before approval, or bundle opportunistic refactors, dependency upgrades, and speculative extension points.
@@ -15,11 +19,11 @@ Run `brainstorm-android-task` with the complete task packet. Read the closest `A
 
 ## Procedure
 
-1. Give the refined requirements and repository evidence to read-only `android-planner`. Require a decision-complete plan naming exact modules, symbols, files, behavior slices, tests/manual checks, risks, rollback, task ID, topic base, branch, and tracked plan path.
-2. Display the plan verbatim without mutation and wait for explicit developer approval.
-3. After approval, the main agent creates the compliant branch without absorbing unrelated changes and copies the plan verbatim to `docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md`.
+1. Give the refined requirements and repository evidence to read-only `android-planner`. Require a decision-complete plan naming exact modules, symbols, files, behavior slices, tests/manual checks, risks, rollback, task ID, topic base, branch, and optional plan path.
+2. Display the plan, offer the Draft file through `brainstorm-android-task`, and wait for explicit developer approval.
+3. After approval, the main agent creates the compliant branch without absorbing unrelated changes. Use the `Status: Approved` plan file when one was saved; otherwise use the approved chat plan.
 4. Give only the approved production steps to `android-implementer`. Give planned tests to `test-writer`. Run write-capable agents sequentially. If TDD is selected, preserve observed red-to-green evidence; otherwise add the smallest useful coverage.
-5. Stop on material drift. Show a plan delta with reason, scope/risk impact, alternatives, and exact plan edits; obtain renewed approval and update the plan before continuing.
+5. Stop on material drift. Show a plan delta with reason, scope/risk impact, alternatives, and exact plan edits; obtain renewed approval before continuing. Return a saved plan to `Draft` until then, or update the chat plan when no file exists.
 6. Route `android-architect` only for material lifecycle, state ownership, or module placement and `api-compat-checker` only for affected public, persistence, or serialization contracts. Use `team-review` for non-trivial diffs.
 7. The main agent inspects the full diff and runs fresh targeted checks plus `node scripts/verify-ai-change.mjs` before any completion claim.
 
@@ -33,4 +37,4 @@ Feature work requires a task ID or an explicit one-task waiver. Ask before depen
 
 ## Handoff
 
-Report the tracked plan, branch/base, implemented behavior, affected modules, criterion traceability, tests and fresh commands, review verdict, runtime gaps, rollback, and residual risks.
+Report the optional plan path/status, branch/base, implemented behavior, affected modules, criterion traceability, tests and fresh commands, review verdict, runtime gaps, rollback, and residual risks.

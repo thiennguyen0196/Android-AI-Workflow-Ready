@@ -1,4 +1,4 @@
-export declare const PACKAGE_VERSION = "0.3.0";
+export declare const PACKAGE_VERSION = "0.3.1";
 export declare const MODEL_SCHEMA_VERSION = 3;
 export declare const MANIFEST_SCHEMA_VERSION = 2;
 export type EvidenceStatus = "observed" | "inferred" | "recommended" | "unknown";

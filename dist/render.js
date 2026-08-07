@@ -105,10 +105,11 @@ Modules: ${moduleSummary}
 
 ### Planning and delivery rules
 
-- Feature, fix, and refactor work starts with \`brainstorm-android-task\`: inspect the full task context, repository flow, and relevant history before planning.
-- The read-only \`android-planner\` must produce a decision-complete plan. Display it without mutating the repository and wait for explicit developer approval.
-- After approval, the main agent prepares a compliant branch without absorbing unrelated changes and copies the approved plan verbatim to \`docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md\`. These plan files are user-owned and must survive workflow update or uninstall.
-- Give only the approved plan to \`android-implementer\`. Material plan drift requires a displayed delta, renewed approval, and an updated tracked plan before production edits continue.
+- At the start of each top-level skill, ask the developer to choose native \`Fast\` or \`Standard\` speed and confirm the app control or \`/fast on|off\`; nested skills inherit that choice. Keep the pinned Sol planning/review and Terra implementation/exploration models.
+- Feature, fix, and refactor work starts with \`brainstorm-android-task\`: inspect the full task context, repository flow, and relevant history, then clarify missing criteria and corner cases in short question rounds before planning. Visualize complex flows with the smallest useful Mermaid diagram.
+- The read-only \`android-planner\` must produce a decision-complete plan. Display it and ask whether to save \`docs/ai/plans/YYYY-MM-DD-<task-id>-<slug>.md\` with \`Status: Draft\`; if declined, keep the plan in chat and create no file.
+- After explicit approval, mark a saved plan \`Status: Approved\` and prepare a compliant branch without absorbing unrelated changes. Optional plan files are user-owned and must survive workflow update or uninstall.
+- Give only the approved chat or saved-file plan to \`android-implementer\`. Material drift requires a displayed delta and renewed approval; return a saved plan to \`Status: Draft\` until approved again.
 - TDD is opt-in and recorded in the plan. When selected, preserve observed red-to-green evidence; otherwise add the smallest useful coverage. The main agent inspects the final diff and runs fresh targeted checks plus \`verify-ai-change\` before any completion or PR claim.
 
 ### Security and dependency rules

@@ -5,7 +5,11 @@ description: Verify, commit, push, and create a GitHub pull request for intentio
 
 # Create Pull Request
 
-1. Inspect `AGENTS.md`, accepted Git strategy, current branch/base, status, complete diff, remote, existing PR state, tracked plan, and task ID. Never absorb unrelated worktree changes.
+## Speed choice
+
+Before substantive work in a top-level invocation, ask the developer to choose `Fast` or `Standard`. Explain that native Fast mode runs supported models about 1.5x faster at higher credit consumption; Standard uses normal speed and credits. Ask them to set the app speed control or run `/fast on` or `/fast off`, then wait for confirmation. If a parent workflow already supplied a confirmed choice, inherit it and do not ask again. Do not remap role models: keep Sol for planning/review and Terra for implementation/exploration.
+
+1. Inspect `AGENTS.md`, accepted Git strategy, current branch/base, status, complete diff, remote, existing PR state, any saved approved plan or available approved task requirements, and task ID. Never absorb unrelated worktree changes.
 2. Discover templates case-insensitively at root `PULL_REQUEST_TEMPLATE.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md`, and every `.md` file under `.github/pull_request_template/`. If multiple templates could apply, display them and require the developer to choose.
 3. Preserve every selected template heading, checklist, comment-driven requirement, and required section in its original order. Fill unsupported sections with a justified `N/A`; never delete them. If no template exists, use the embedded standard body below.
 4. Validate the current branch name, resolved PR base, task ID, and every new commit in the base-to-head range against `.agents/references/git-strategy.md`. Feature/fix work without an ID requires an explicit one-task waiver. If a published commit lacks its required ID, stop and propose safe choices; never rewrite published history automatically.
